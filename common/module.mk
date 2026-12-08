@@ -3,6 +3,7 @@ MODULE := common
 MODULE_OBJS := \
 	archive.o \
 	base64.o \
+	bsvr.o \
 	btea.o \
 	concatstream.o \
 	config-manager.o \

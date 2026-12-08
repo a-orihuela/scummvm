@@ -23,7 +23,10 @@
 #define BACKENDS_GRAPHICS_OPENGLSDL_VROPENXR_H
 
 /**
- * Shows the game window on a floating panel inside an OpenXR headset.
+ * Shows the game inside an OpenXR headset: as a diorama while the engine
+ * publishes a Bsvr::Scene, otherwise as the game window on a floating panel.
+ * The controllers act as the mouse (trigger: left button, A/X: right button,
+ * B/Y: Escape, menu: F5).
  * Every method must be called with ScummVM's OpenGL context current, and the
  * object must be destroyed before that context. On platforms without OpenXR
  * support all methods do nothing.
@@ -33,8 +36,12 @@ public:
 	VrOpenXR();
 	~VrOpenXR();
 
-	/** Copies the default framebuffer to the panel. Call before swapping buffers. */
-	void capture(int width, int height);
+	/**
+	 * Copies the default framebuffer to the panel. Call before swapping
+	 * buffers. The rectangle is the game's area inside the window, from the
+	 * top left corner.
+	 */
+	void capture(int width, int height, int gameX, int gameY, int gameWidth, int gameHeight);
 
 	bool isRunning() const;
 

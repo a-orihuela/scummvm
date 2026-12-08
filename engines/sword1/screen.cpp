@@ -26,6 +26,7 @@
 
 #include "graphics/paletteman.h"
 #include "sword1/vrdump.h"
+#include "sword1/vrscene.h"
 
 #include "sword1/screen.h"
 #include "sword1/logic.h"
@@ -477,6 +478,7 @@ void Screen::updateScreen() {
 	}
 
 	_screenAccessMutex.lock();
+	VrScene::publish(this);
 	_system->updateScreen();
 	_screenAccessMutex.unlock();
 }
@@ -533,6 +535,7 @@ void Screen::newScreen(uint32 screen) {
 	_fullRefresh = true;
 
 	VrDump::onNewScreen(_resMan, screen);
+	VrScene::newRoom(this);
 }
 
 void Screen::quitScreen() {
@@ -598,6 +601,8 @@ void Screen::draw() {
 		memcpy(_screenBuf, _psxCache.decodedBackground, _scrnSizeX * _scrnSizeY);
 	}
 
+	VrScene::beginFrame(this);
+
 	for (cnt = 0; cnt < _backLength; cnt++)
 		processImage(_backList[cnt]);
 
@@ -628,6 +633,8 @@ void Screen::draw() {
 			renderParallax(_psxCache.extPlxCache);
 		}
 	}
+
+	VrScene::addForeground(this);
 
 	for (cnt = 0; cnt < _foreLength; cnt++)
 		processImage(_foreList[cnt]);
@@ -737,6 +744,12 @@ void Screen::processImage(uint32 id) {
 			compact->o_mouse_y2 = spriteY + sprSizeY;
 		}
 	}
+
+	VrScene::addSprite(this, sprData, (int16)spriteX - SCREEN_LEFT_EDGE, (int16)spriteY - SCREEN_TOP_EDGE,
+	                   sprSizeX, sprSizeY,
+	                   (compact->o_status & STAT_FORE) ? Bsvr::kLayerFront :
+	                   (compact->o_status & STAT_BACK) ? Bsvr::kLayerBack : Bsvr::kLayerStand,
+	                   !(compact->o_status & STAT_FORE));
 
 	uint16 sprPitch = sprSizeX;
 	uint16 incr;

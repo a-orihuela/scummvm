@@ -32,6 +32,7 @@
 #include "sword1/sworddefs.h"
 #include "sword1/swordres.h"
 #include "sword1/sword1.h"
+#include "sword1/vrscene.h"
 
 namespace Sword1 {
 
@@ -330,6 +331,7 @@ void Mouse::animate() {
 
 		_screenAccessMutex->lock();
 		CursorMan.replaceCursor(ptrData, _currentPtr->sizeX, _currentPtr->sizeY, _currentPtr->hotSpotX, _currentPtr->hotSpotY, 255);
+		VrScene::setCursor(ptrData, _currentPtr->sizeX, _currentPtr->sizeY, _currentPtr->hotSpotX, _currentPtr->hotSpotY);
 		_screenAccessMutex->unlock();
 
 		_activeFrame = _frame;

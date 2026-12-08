@@ -254,6 +254,7 @@ endif
 ifdef USE_OPENGL
 MODULE_OBJS += \
 	graphics/openglsdl/openglsdl-graphics.o \
+	graphics/openglsdl/vrdiorama.o \
 	graphics/openglsdl/vropenxr.o
 endif
 

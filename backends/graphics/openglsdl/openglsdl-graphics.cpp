@@ -20,6 +20,7 @@
  */
 
 #include "backends/graphics/openglsdl/openglsdl-graphics.h"
+#include "backends/graphics/openglsdl/vrdiorama.h"
 #include "backends/graphics/openglsdl/vropenxr.h"
 #include "backends/graphics/opengl/texture.h"
 #include "backends/events/sdl/sdl-events.h"
@@ -236,6 +237,10 @@ void OpenGLSdlGraphicsManager::deinitOpenGLContext() {
 	// The OpenXR session is bound to the context
 	delete _vr;
 	_vr = nullptr;
+#if defined(WIN32) && defined(_MSC_VER)
+	delete _vrPreview;
+	_vrPreview = nullptr;
+#endif
 
 #ifdef USE_IMGUI
 	destroyImGui();
@@ -653,11 +658,21 @@ void OpenGLSdlGraphicsManager::refreshScreen() {
 	if (_vr) {
 		int width = 0, height = 0;
 		SDL_GL_GetDrawableSize(_window->getSDLWindow(), &width, &height);
-		_vr->capture(width, height);
+		const Common::Rect &game = _activeArea.drawRect;
+		_vr->capture(width, height, game.left, game.top, game.width(), game.height());
 		// The headset sets the pace, not the monitor. Mode changes restore vsync.
 		if (_vr->isRunning())
 			sdlSetSwapInterval(0);
 	}
+#if defined(WIN32) && defined(_MSC_VER)
+	if (ConfMan.hasKey("bsvr_preview") && ConfMan.getBool("bsvr_preview")) {
+		if (!_vrPreview)
+			_vrPreview = new VrDiorama();
+		int width = 0, height = 0;
+		SDL_GL_GetDrawableSize(_window->getSDLWindow(), &width, &height);
+		_vrPreview->preview(width, height);
+	}
+#endif
 	SDL_GL_SwapWindow(_window->getSDLWindow());
 #else
 	SDL_GL_SwapBuffers();

@@ -81,6 +81,7 @@ private:
 	SDL_GLContext _glContext;
 
 	class VrOpenXR *_vr = nullptr;
+	class VrDiorama *_vrPreview = nullptr;
 #else
 	uint32 _lastVideoModeLoad;
 #endif

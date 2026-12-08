@@ -19,7 +19,8 @@ MODULE_OBJS := \
 	staticres.o \
 	sword1.o \
 	text.o \
-	vrdump.o
+	vrdump.o \
+	vrscene.o
 
 # This module can be built as a plugin
 ifeq ($(ENABLE_SWORD1), DYNAMIC_PLUGIN)

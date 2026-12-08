@@ -75,6 +75,7 @@ class Text; // Text objects use sprites that are created internally at run-time
 class Screen {
 	friend class Text;
 	friend class VrDump;
+	friend class VrScene;
 public:
 	Screen(OSystem *system, SwordEngine *vm, ResMan *pResMan, ObjectMan *pObjMan);
 	~Screen();
