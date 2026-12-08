@@ -79,6 +79,8 @@ private:
 	int _glContextProfileMask, _glContextMajor, _glContextMinor;
 
 	SDL_GLContext _glContext;
+
+	class VrOpenXR *_vr = nullptr;
 #else
 	uint32 _lastVideoModeLoad;
 #endif

@@ -20,6 +20,7 @@
  */
 
 #include "backends/graphics/openglsdl/openglsdl-graphics.h"
+#include "backends/graphics/openglsdl/vropenxr.h"
 #include "backends/graphics/opengl/texture.h"
 #include "backends/events/sdl/sdl-events.h"
 #include "backends/platform/sdl/sdl.h"
@@ -232,6 +233,10 @@ void OpenGLSdlGraphicsManager::deinitOpenGLContext() {
 		return;
 	}
 
+	// The OpenXR session is bound to the context
+	delete _vr;
+	_vr = nullptr;
+
 #ifdef USE_IMGUI
 	destroyImGui();
 #endif
@@ -397,6 +402,19 @@ void OpenGLSdlGraphicsManager::updateScreen() {
 #endif
 
 	OpenGLGraphicsManager::updateScreen();
+
+#if SDL_VERSION_ATLEAST(2, 0, 0)
+	if (_glContext && ConfMan.hasKey("bsvr_vr") && ConfMan.getBool("bsvr_vr")) {
+		if (!_vr) {
+			_vr = new VrOpenXR();
+		}
+		if (_vr->tick()) {
+			// The headset sets the pace, not the monitor
+			sdlSetSwapInterval(0);
+			_forceRedraw = true;
+		}
+	}
+#endif
 }
 
 void OpenGLSdlGraphicsManager::notifyVideoExpose() {
@@ -635,6 +653,11 @@ void OpenGLSdlGraphicsManager::refreshScreen() {
 #endif
 
 #if SDL_VERSION_ATLEAST(2, 0, 0)
+	if (_vr) {
+		int width = 0, height = 0;
+		SDL_GL_GetDrawableSize(_window->getSDLWindow(), &width, &height);
+		_vr->capture(width, height);
+	}
 	SDL_GL_SwapWindow(_window->getSDLWindow());
 #else
 	SDL_GL_SwapBuffers();
