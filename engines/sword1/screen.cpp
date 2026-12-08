@@ -25,6 +25,7 @@
 #include "common/util.h"
 
 #include "graphics/paletteman.h"
+#include "sword1/vrdump.h"
 
 #include "sword1/screen.h"
 #include "sword1/logic.h"
@@ -530,6 +531,8 @@ void Screen::newScreen(uint32 screen) {
 
 	_updatePalette = true;
 	_fullRefresh = true;
+
+	VrDump::onNewScreen(_resMan, screen);
 }
 
 void Screen::quitScreen() {

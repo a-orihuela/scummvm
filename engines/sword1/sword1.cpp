@@ -30,6 +30,7 @@
 #include "sword1/swordres.h"
 #include "sword1/menu.h"
 #include "sword1/control.h"
+#include "sword1/vrdump.h"
 
 #include "common/config-manager.h"
 #include "common/textconsole.h"
@@ -665,6 +666,9 @@ void SwordEngine::checkCdFiles() { // check if we're running from cd, hdd or wha
 }
 
 Common::Error SwordEngine::go() {
+	if (VrDump::runBatch(_resMan))
+		return Common::kNoError;
+
 	_control->checkForOldSaveGames();
 	setTotalPlayTime(0);
 

@@ -36,6 +36,8 @@ public:
 private:
 	SwordEngine *_vm;
 	bool Cmd_SpeechEndianness(int argc, const char **argv);
+	bool Cmd_DumpRoom(int argc, const char **argv);
+	bool Cmd_DumpAllRooms(int argc, const char **argv);
 };
 
 } // End of namespace Sword1

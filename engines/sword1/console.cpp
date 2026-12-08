@@ -22,6 +22,8 @@
 #include "sword1/console.h"
 #include "sword1/sword1.h"
 #include "sword1/sound.h"
+#include "sword1/logic.h"
+#include "sword1/vrdump.h"
 #include "common/config-manager.h"
 #include "common/str.h"
 
@@ -29,6 +31,8 @@ namespace Sword1 {
 
 SwordConsole::SwordConsole(SwordEngine *vm) : GUI::Debugger(), _vm(vm) {
 	assert(_vm);
+	registerCmd("dumpRoom",            WRAP_METHOD(SwordConsole, Cmd_DumpRoom));
+	registerCmd("dumpAllRooms",        WRAP_METHOD(SwordConsole, Cmd_DumpAllRooms));
 	if (_vm->isMac())
 		registerCmd("speechEndianness",    WRAP_METHOD(SwordConsole, Cmd_SpeechEndianness));
 }
@@ -51,6 +55,22 @@ bool SwordConsole::Cmd_SpeechEndianness(int argc, const char **argv) {
 		}
 	}
 	debugPrintf("Usage: %s [le | be]\n", argv[0]);
+	return true;
+}
+
+bool SwordConsole::Cmd_DumpRoom(int argc, const char **argv) {
+	if (argc > 2) {
+		debugPrintf("Usage: %s [room]\n", argv[0]);
+		return true;
+	}
+	uint32 room = (argc == 2) ? atoi(argv[1]) : Logic::_scriptVars[SCREEN];
+	bool ok = VrDump::dumpRoom(_vm->_resMan, room, VrDump::defaultDir());
+	debugPrintf(ok ? "Room %u dumped\n" : "Could not dump room %u\n", room);
+	return true;
+}
+
+bool SwordConsole::Cmd_DumpAllRooms(int argc, const char **argv) {
+	debugPrintf("%d rooms dumped\n", VrDump::dumpAllRooms(_vm->_resMan, VrDump::defaultDir()));
 	return true;
 }
 
