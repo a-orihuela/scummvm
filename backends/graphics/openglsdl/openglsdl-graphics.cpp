@@ -408,11 +408,8 @@ void OpenGLSdlGraphicsManager::updateScreen() {
 		if (!_vr) {
 			_vr = new VrOpenXR();
 		}
-		if (_vr->tick()) {
-			// The headset sets the pace, not the monitor
-			sdlSetSwapInterval(0);
+		if (_vr->tick())
 			_forceRedraw = true;
-		}
 	}
 #endif
 }
@@ -657,6 +654,9 @@ void OpenGLSdlGraphicsManager::refreshScreen() {
 		int width = 0, height = 0;
 		SDL_GL_GetDrawableSize(_window->getSDLWindow(), &width, &height);
 		_vr->capture(width, height);
+		// The headset sets the pace, not the monitor. Mode changes restore vsync.
+		if (_vr->isRunning())
+			sdlSetSwapInterval(0);
 	}
 	SDL_GL_SwapWindow(_window->getSDLWindow());
 #else

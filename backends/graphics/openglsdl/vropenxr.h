@@ -36,6 +36,8 @@ public:
 	/** Copies the default framebuffer to the panel. Call before swapping buffers. */
 	void capture(int width, int height);
 
+	bool isRunning() const;
+
 	/**
 	 * Handles runtime events and submits one headset frame, blocking at the
 	 * headset's pace while the session runs.

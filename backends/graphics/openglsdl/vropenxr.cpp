@@ -24,7 +24,8 @@
 #include "common/scummsys.h"
 #include "backends/graphics/openglsdl/vropenxr.h"
 
-#if defined(WIN32) && defined(__has_include)
+// The loader is only linked for MSVC, see the pragma below
+#if defined(WIN32) && defined(_MSC_VER) && defined(__has_include)
 #if __has_include(<openxr/openxr.h>)
 #define BSVR_OPENXR
 #endif
@@ -45,12 +46,10 @@
 #include "common/array.h"
 #include "common/textconsole.h"
 
-#ifdef _MSC_VER
 #ifdef _DEBUG
 #pragma comment(lib, "openxr_loaderd.lib")
 #else
 #pragma comment(lib, "openxr_loader.lib")
-#endif
 #endif
 
 namespace {
@@ -205,8 +204,12 @@ struct VrOpenXR::Impl {
 		images.clear();
 		for (uint i = 0; i < count; i++)
 			images.push_back(empty);
-		return check(xrEnumerateSwapchainImages(swapchain, count, &count,
-				(XrSwapchainImageBaseHeader *)images.data()), "xrEnumerateSwapchainImages");
+		if (check(xrEnumerateSwapchainImages(swapchain, count, &count,
+				(XrSwapchainImageBaseHeader *)images.data()), "xrEnumerateSwapchainImages"))
+			return true;
+		xrDestroySwapchain(swapchain);
+		swapchain = XR_NULL_HANDLE;
+		return false;
 	}
 
 	void capture(int w, int h) {
@@ -319,6 +322,10 @@ void VrOpenXR::capture(int width, int height) {
 	_impl->capture(width, height);
 }
 
+bool VrOpenXR::isRunning() const {
+	return _impl->running;
+}
+
 bool VrOpenXR::tick() {
 	const bool started = _impl->pollEvents();
 	if (_impl->running)
@@ -338,6 +345,7 @@ VrOpenXR::VrOpenXR() : _impl(nullptr) {
 
 VrOpenXR::~VrOpenXR() {}
 void VrOpenXR::capture(int, int) {}
+bool VrOpenXR::isRunning() const { return false; }
 bool VrOpenXR::tick() { return false; }
 
 #endif // BSVR_OPENXR
