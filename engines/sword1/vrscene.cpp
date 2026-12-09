@@ -151,10 +151,15 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
 	SprFile *file = loadSprites(source.resource);
 	if (!file)
 		return false;
-	// Only trust sprites with as many frames as the original
-	if (source.frameCount && file->ticks.size() != source.frameCount)
-		return false;
-	const Bsvr::Image *image = decodeImage(file, source.frame);
+	// Same number of frames: one to one. Otherwise a room animation keeps its phase
+	// (frame / frameCount) in the Reforged cycle; a mega has no such correspondence.
+	uint32 tick = source.frame;
+	if (source.frameCount && file->ticks.size() != source.frameCount) {
+		if (file->kind == 1 || file->ticks.empty())
+			return false;
+		tick = (uint32)(((uint64)source.frame * file->ticks.size()) / source.frameCount);
+	}
+	const Bsvr::Image *image = decodeImage(file, tick);
 	if (!image)
 		return false;
 	const float k = 1.0f / file->scale;
@@ -168,8 +173,8 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
 		sprite.x = source.feetX - sprite.width * 0.5f;
 		sprite.y = source.feetY - sprite.height * 0.96f;
 	} else {
-		sprite.x = file->ticks[source.frame].x * k;
-		sprite.y = file->ticks[source.frame].y * k;
+		sprite.x = file->ticks[tick].x * k;
+		sprite.y = file->ticks[tick].y * k;
 	}
 	return true;
 }
@@ -303,8 +308,8 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 		if (!seen.contains(source.resource)) {
 			seen[source.resource] = true;
 			const SprFile *file = loadSprites(source.resource);
-			debug(1, "vr sprite %08x: %u frames (Reforged: %d)", source.resource, source.frameCount,
-			      file ? (int)file->ticks.size() : -1);
+			debug(1, "vr sprite %08x: %u frames (Reforged: %d, kind %d)", source.resource, source.frameCount,
+			      file ? (int)file->ticks.size() : -1, file ? (int)file->kind : -1);
 		}
 	}
 	if (!replaceSprite(sprite, source))
