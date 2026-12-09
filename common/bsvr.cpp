@@ -42,7 +42,21 @@ void publish(uint32 time) {
 	if (!s_front)
 		s_front = new Scene();
 	const uint32 serial = s_front->serial + 1;
-	*s_front = pending();
+	// The background is the biggest image and rarely changes: keep the published one when it is the same
+	Scene &next = pending();
+	const bool sameBackground = s_front->serial && next.backgroundSerial == s_front->backgroundSerial &&
+	                            next.background.width == s_front->background.width &&
+	                            next.background.height == s_front->background.height;
+	Common::Array<byte> kept, mine;
+	if (sameBackground)
+		kept.swap(s_front->background.rgba);
+	if (sameBackground)
+		mine.swap(next.background.rgba); // so that the assignment below does not copy it
+	*s_front = next;
+	if (sameBackground) {
+		kept.swap(s_front->background.rgba);
+		mine.swap(next.background.rgba);
+	}
 	s_front->time = time;
 	s_front->serial = serial;
 }

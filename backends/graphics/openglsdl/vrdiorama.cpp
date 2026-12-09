@@ -371,6 +371,10 @@ VrDiorama::~VrDiorama() {
 	const GLuint textures[] = {_impl->front.texture, _impl->back.texture, _impl->foreground,
 	                           _impl->menuTop, _impl->menuBottom, _impl->cursor};
 	glDeleteTextures(ARRAYSIZE(textures), textures);
+	if (_impl->front.list)
+		glDeleteLists(_impl->front.list, 1);
+	if (_impl->back.list)
+		glDeleteLists(_impl->back.list, 1);
 	if (!_impl->sprites.empty())
 		glDeleteTextures(_impl->sprites.size(), _impl->sprites.data());
 	delete _impl;
