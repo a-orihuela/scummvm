@@ -308,7 +308,8 @@ struct VrDiorama::Impl {
 	}
 
 	void drawSprite(const Bsvr::Sprite &sprite, GLuint texture) {
-		const float x = sprite.x, y = sprite.y, w = sprite.image.width, h = sprite.image.height;
+		const float x = sprite.x, y = sprite.y, w = sprite.width > 0 ? sprite.width : sprite.image.width,
+		            h = sprite.height > 0 ? sprite.height : sprite.image.height;
 		if (sprite.layer == Bsvr::kLayerFront) {
 			drawScreenRect(texture, x - stage.scrollX, y - stage.scrollY + kMenuDepth, w, h,
 			               distanceFor(1, stage.screen, stage.relief));

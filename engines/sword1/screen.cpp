@@ -745,11 +745,20 @@ void Screen::processImage(uint32 id) {
 		}
 	}
 
+	SpriteSource vrSource;
+	if (Bsvr::enabled() && compact->o_type != TYPE_TEXT) {
+		vrSource.resource = compact->o_resource;
+		vrSource.frame = compact->o_frame;
+		vrSource.frameCount = READ_LE_UINT32((uint8 *)_resMan->openFetchRes(compact->o_resource) + sizeof(Header));
+		vrSource.feetX = compact->o_xcoord - SCREEN_LEFT_EDGE;
+		vrSource.feetY = compact->o_ycoord - SCREEN_TOP_EDGE;
+		vrSource.scale = scale;
+	}
 	VrScene::addSprite(this, sprData, (int16)spriteX - SCREEN_LEFT_EDGE, (int16)spriteY - SCREEN_TOP_EDGE,
 	                   sprSizeX, sprSizeY,
 	                   (compact->o_status & STAT_FORE) ? Bsvr::kLayerFront :
 	                   (compact->o_status & STAT_BACK) ? Bsvr::kLayerBack : Bsvr::kLayerStand,
-	                   !(compact->o_status & STAT_FORE));
+	                   !(compact->o_status & STAT_FORE), vrSource);
 
 	uint16 sprPitch = sprSizeX;
 	uint16 incr;

@@ -28,6 +28,15 @@ namespace Sword1 {
 
 class Screen;
 
+/** Where a sprite comes from, to look for its Reforged version (see docs/reforged-sprites.md). */
+struct SpriteSource {
+	uint32 resource = 0;   ///< Resource id; 0 for texts, which are never replaced
+	uint32 frame = 0;
+	uint32 frameCount = 0; ///< Frames in the 1996 resource
+	int feetX = 0, feetY = 0; ///< Position on the ground, in room pixels
+	int scale = 256;       ///< 256 = full size
+};
+
 /** Feeds the VR diorama (common/bsvr.h) from the room compositor. */
 class VrScene {
 public:
@@ -41,7 +50,7 @@ public:
 	 * Coordinates are room pixels and may fall outside the room.
 	 */
 	static void addSprite(Screen *screen, const uint8 *data, int x, int y, int width, int height,
-	                      Bsvr::SpriteLayer layer, bool masked);
+	                      Bsvr::SpriteLayer layer, bool masked, const SpriteSource &source);
 
 	/** Records the foreground parallax layers. */
 	static void addForeground(Screen *screen);

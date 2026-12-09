@@ -52,7 +52,8 @@ enum SpriteLayer {
 };
 
 struct Sprite {
-	int x = 0, y = 0; ///< Top left corner in room pixels
+	float x = 0, y = 0; ///< Top left corner in room pixels
+	float width = 0, height = 0; ///< Size in room pixels; 0 = the size of the image (replacements are larger)
 	SpriteLayer layer = kLayerStand;
 	Image image;
 };

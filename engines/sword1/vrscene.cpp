@@ -24,6 +24,12 @@
 #include "sword1/screen.h"
 #include "sword1/sword1.h"
 
+#include "common/compression/deflate.h"
+#include "common/config-manager.h"
+#include "common/debug.h"
+#include "common/fs.h"
+#include "common/hashmap.h"
+#include "common/stream.h"
 #include "common/system.h"
 #include "common/util.h"
 #include "graphics/cursorman.h"
@@ -60,6 +66,114 @@ void convert(Bsvr::Image &out, const uint8 *src, int pitch, int width, int heigh
 	}
 }
 
+/** A Reforged sprite exported by tools/reforged/sprites.py. */
+struct SprFile {
+	struct Tick {
+		int32 x, y;
+		uint32 image;
+	};
+	struct Img {
+		uint32 w, h, size, offset;
+	};
+	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored)
+	uint32 scale = 1; ///< Pixels per room pixel
+	Common::Array<Tick> ticks;
+	Common::Array<Img> images;
+	Common::Array<byte> blobs;
+	Bsvr::Image cache; ///< Last image decoded
+	int cached = -1;
+};
+
+Common::HashMap<uint32, SprFile *> s_sprites; // nullptr: no replacement
+
+SprFile *loadSprites(uint32 resource) {
+	if (s_sprites.contains(resource))
+		return s_sprites[resource];
+	SprFile *file = nullptr;
+	if (ConfMan.hasKey("bsvr_assets")) {
+		const Common::FSNode node(ConfMan.getPath("bsvr_assets").appendComponent("sprites")
+		                              .appendComponent(Common::String::format("%08x.spr", resource)));
+		Common::SeekableReadStream *in = node.isReadable() ? node.createReadStream() : nullptr;
+		if (in && in->readUint32BE() == MKTAG('S', 'P', 'R', '1')) {
+			file = new SprFile();
+			file->kind = in->readUint32LE();
+			file->scale = MAX<uint32>(1, in->readUint32LE());
+			const uint32 ticks = in->readUint32LE(), images = in->readUint32LE();
+			file->ticks.resize(ticks);
+			for (uint32 i = 0; i < ticks; i++) {
+				file->ticks[i].x = in->readSint32LE();
+				file->ticks[i].y = in->readSint32LE();
+				file->ticks[i].image = in->readUint32LE();
+			}
+			file->images.resize(images);
+			uint32 offset = 0;
+			for (uint32 i = 0; i < images; i++) {
+				file->images[i].w = in->readUint32LE();
+				file->images[i].h = in->readUint32LE();
+				file->images[i].size = in->readUint32LE();
+				file->images[i].offset = offset;
+				offset += file->images[i].size;
+			}
+			file->blobs.resize(offset);
+			if (in->read(file->blobs.data(), offset) != offset || in->err()) {
+				delete file;
+				file = nullptr;
+			}
+		}
+		delete in;
+	}
+	s_sprites[resource] = file;
+	return file;
+}
+
+/** Decodes the image of a tick into the cache of the file. */
+const Bsvr::Image *decodeImage(SprFile *file, uint32 tick) {
+	if (tick >= file->ticks.size() || file->ticks[tick].image >= file->images.size())
+		return nullptr;
+	const int index = file->ticks[tick].image;
+	if (file->cached != index) {
+		const SprFile::Img &img = file->images[index];
+		file->cache.create(img.w, img.h);
+		unsigned long length = (unsigned long)img.w * img.h * 4;
+		file->cached = -1;
+		if (!Common::inflateZlib(file->cache.rgba.data(), &length, file->blobs.data() + img.offset, img.size) ||
+		    length != (unsigned long)img.w * img.h * 4)
+			return nullptr;
+		file->cached = index;
+	}
+	return &file->cache;
+}
+
+/** Puts the Reforged version of a sprite in its place. False if there is none. */
+bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
+	if (!source.resource)
+		return false;
+	SprFile *file = loadSprites(source.resource);
+	if (!file)
+		return false;
+	// Only trust sprites with as many frames as the original
+	if (source.frameCount && file->ticks.size() != source.frameCount)
+		return false;
+	const Bsvr::Image *image = decodeImage(file, source.frame);
+	if (!image)
+		return false;
+	const float k = 1.0f / file->scale;
+	sprite.image = *image;
+	sprite.width = image->width * k;
+	sprite.height = image->height * k;
+	if (file->kind == 1) {
+		const float s = source.scale / 256.0f;
+		sprite.width *= s;
+		sprite.height *= s;
+		sprite.x = source.feetX - sprite.width * 0.5f;
+		sprite.y = source.feetY - sprite.height * 0.96f;
+	} else {
+		sprite.x = file->ticks[source.frame].x * k;
+		sprite.y = file->ticks[source.frame].y * k;
+	}
+	return true;
+}
+
 } // End of anonymous namespace
 
 void VrScene::newRoom(Screen *screen) {
@@ -83,7 +197,7 @@ void VrScene::beginFrame(Screen *) {
 }
 
 void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int width, int height,
-                        Bsvr::SpriteLayer layer, bool masked) {
+                        Bsvr::SpriteLayer layer, bool masked, const SpriteSource &source) {
 	if (!Bsvr::enabled() || SwordEngine::isPsx() || width <= 0 || height <= 0)
 		return;
 	Bsvr::pending().sprites.push_back(Bsvr::Sprite());
@@ -91,21 +205,36 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 	sprite.x = x;
 	sprite.y = y;
 	sprite.layer = layer;
-	convert(sprite.image, data, width, width, height, s_palette, 0);
+	if (source.resource) {
+		static Common::HashMap<uint32, bool> seen;
+		if (!seen.contains(source.resource)) {
+			seen[source.resource] = true;
+			const SprFile *file = loadSprites(source.resource);
+			debug(1, "vr sprite %08x: %u frames (Reforged: %d)", source.resource, source.frameCount,
+			      file ? (int)file->ticks.size() : -1);
+		}
+	}
+	if (!replaceSprite(sprite, source))
+		convert(sprite.image, data, width, width, height, s_palette, 0);
 
 	const int totalLayers = Screen::_roomDefTable[screen->_currentScreen].totalLayers;
 	if (!masked || totalLayers <= 1)
 		return;
 
 	// Same rule as Screen::verticalMask(), but erasing the sprite instead of
-	// painting the layer over it.
-	const int left = MAX(x, 0), top = MAX(y, 0);
-	const int right = MIN<int>(x + width, screen->_scrnSizeX);
-	const int bottom = MIN<int>(y + height, screen->_scrnSizeY);
+	// painting the layer over it. A replacement has more pixels than the room
+	// pixels it covers, so each pixel of the mask erases a block of them.
+	const float roomW = sprite.width > 0 ? sprite.width : sprite.image.width;
+	const float roomH = sprite.height > 0 ? sprite.height : sprite.image.height;
+	const float kx = sprite.image.width / roomW, ky = sprite.image.height / roomH;
+	const int left = MAX<int>((int)floorf(sprite.x), 0), top = MAX<int>((int)floorf(sprite.y), 0);
+	const int right = MIN<int>((int)ceilf(sprite.x + roomW), screen->_scrnSizeX);
+	const int bottom = MIN<int>((int)ceilf(sprite.y + roomH), screen->_scrnSizeY);
 	if (left >= right || top >= bottom)
 		return;
 	const int gridPitch = screen->_gridSizeX + 2 * (SCREEN_LEFT_EDGE / SCRNGRID_X);
 	const int lastRow = MIN<int>((bottom - 1) / SCRNGRID_Y, screen->_gridSizeY - 1);
+	const int imageW = sprite.image.width, imageH = sprite.image.height;
 
 	for (int column = left / SCRNGRID_X; column <= (right - 1) / SCRNGRID_X; column++) {
 		for (int level = totalLayers - 2; level >= 0; level--) {
@@ -116,13 +245,18 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 					break;
 				const uint8 *block = screen->_layerBlocks[level + 1] + (READ_LE_UINT16(cell) - 1) * 128;
 				for (int by = 0; by < SCRNGRID_Y; by++) {
-					const int sy = row * SCRNGRID_Y + by - y;
-					if (sy < 0 || sy >= height)
+					const int y0 = MAX<int>(0, (int)floorf((row * SCRNGRID_Y + by - sprite.y) * ky));
+					const int y1 = MIN<int>(imageH, (int)ceilf((row * SCRNGRID_Y + by + 1 - sprite.y) * ky));
+					if (y0 >= y1)
 						continue;
 					for (int bx = 0; bx < SCRNGRID_X; bx++) {
-						const int sx = column * SCRNGRID_X + bx - x;
-						if (sx >= 0 && sx < width && block[by * SCRNGRID_X + bx])
-							sprite.image.rgba[(sy * width + sx) * 4 + 3] = 0;
+						if (!block[by * SCRNGRID_X + bx])
+							continue;
+						const int x0 = MAX<int>(0, (int)floorf((column * SCRNGRID_X + bx - sprite.x) * kx));
+						const int x1 = MIN<int>(imageW, (int)ceilf((column * SCRNGRID_X + bx + 1 - sprite.x) * kx));
+						for (int sy = y0; sy < y1; sy++)
+							for (int sx = x0; sx < x1; sx++)
+								sprite.image.rgba[(sy * imageW + sx) * 4 + 3] = 0;
 					}
 				}
 			}
