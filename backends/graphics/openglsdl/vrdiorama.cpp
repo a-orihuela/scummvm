@@ -377,6 +377,7 @@ void VrDiorama::update(const Bsvr::Scene &scene) {
 		d.back.index.clear();
 		d.back.depths.clear();
 		d.replaced = d.load(scene.room);
+		debug(1, "VR: room %d (%dx%d) assets %s", scene.room, scene.roomWidth, scene.roomHeight, d.replaced ? "found" : "missing");
 		if (!d.replaced) {
 			d.buildFlat();
 			d.backgroundSerial = 0;
