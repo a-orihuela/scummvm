@@ -72,6 +72,7 @@ struct Vertex {
 
 struct Layer {
 	GLuint texture = 0;
+	GLuint list = 0; // display list of the mesh, rebuilt when the mesh changes
 	int cols = 0, rows = 0;
 	Common::Array<float> depths;
 	Common::Array<uint32> index;
@@ -232,6 +233,10 @@ struct VrDiorama::Impl {
 	void buildMesh(Layer &layer, float maxJump) {
 		const int cols = layer.cols, rows = layer.rows;
 		layer.vertices.resize(cols * rows);
+		if (layer.list) {
+			glDeleteLists(layer.list, 1);
+			layer.list = 0;
+		}
 		Stage s = stage;
 		s.scrollX = (roomWidth - kWindowWidth) / 2; // built centred, scrolled when drawn
 		s.scrollY = (roomHeight - kWindowDepth) / 2;
@@ -263,13 +268,25 @@ struct VrDiorama::Impl {
 		layer.index.push_back(c);
 	}
 
-	void drawMesh(const Layer &layer) {
+	void drawMesh(Layer &layer) {
 		if (layer.index.empty() || !layer.texture)
 			return;
 		glBindTexture(GL_TEXTURE_2D, layer.texture);
-		glVertexPointer(3, GL_FLOAT, sizeof(Vertex), &layer.vertices[0].x);
-		glTexCoordPointer(2, GL_FLOAT, sizeof(Vertex), &layer.vertices[0].u);
-		glDrawElements(GL_TRIANGLES, layer.index.size(), GL_UNSIGNED_INT, layer.index.data());
+		// glDrawElements with client arrays draws nothing here (driver-dependent), so
+		// the triangles are compiled once into a display list.
+		if (!layer.list) {
+			layer.list = glGenLists(1);
+			glNewList(layer.list, GL_COMPILE);
+			glBegin(GL_TRIANGLES);
+			for (uint i = 0; i < layer.index.size(); i++) {
+				const Vertex &v = layer.vertices[layer.index[i]];
+				glTexCoord2f(v.u, v.v);
+				glVertex3f(v.x, v.y, v.z);
+			}
+			glEnd();
+			glEndList();
+		}
+		glCallList(layer.list);
 	}
 
 	/** Quad given as top left, top right, bottom right, bottom left. */
