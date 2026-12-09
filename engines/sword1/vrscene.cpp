@@ -27,6 +27,7 @@
 #include "common/system.h"
 #include "common/util.h"
 #include "graphics/cursorman.h"
+#include "graphics/paletteman.h"
 #include "graphics/surface.h"
 
 namespace Sword1 {
@@ -35,6 +36,14 @@ namespace {
 
 Common::Array<uint8> s_cursor;
 int s_cursorWidth = 0, s_cursorHeight = 0;
+
+// The palette on screen, 8 bits per channel and with the current fade.
+// Screen::_currentPalette holds the 6-bit target of the fade instead.
+uint8 s_palette[256 * 3];
+
+void grabPalette() {
+	g_system->getPaletteManager()->grabPalette(s_palette, 0, 256);
+}
 
 void convert(Bsvr::Image &out, const uint8 *src, int pitch, int width, int height,
              const uint8 *palette, int transparent) {
@@ -70,6 +79,7 @@ void VrScene::beginFrame(Screen *) {
 		return;
 	Bsvr::pending().sprites.clear();
 	Bsvr::pending().foreground = Bsvr::Image();
+	grabPalette();
 }
 
 void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int width, int height,
@@ -81,7 +91,7 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 	sprite.x = x;
 	sprite.y = y;
 	sprite.layer = layer;
-	convert(sprite.image, data, width, width, height, screen->_currentPalette, 0);
+	convert(sprite.image, data, width, width, height, s_palette, 0);
 
 	const int totalLayers = Screen::_roomDefTable[screen->_currentScreen].totalLayers;
 	if (!masked || totalLayers <= 1)
@@ -143,7 +153,7 @@ void VrScene::addForeground(Screen *screen) {
 	const int scrollY = Logic::_scriptVars[SCROLL_OFFSET_Y];
 	convert(Bsvr::pending().foreground, empty.data() + scrollY * screen->_scrnSizeX + scrollX,
 	        screen->_scrnSizeX, MIN<int>(SCREEN_WIDTH, screen->_scrnSizeX - scrollX),
-	        MIN<int>(SCREEN_DEPTH, screen->_scrnSizeY - scrollY), screen->_currentPalette, 0);
+	        MIN<int>(SCREEN_DEPTH, screen->_scrnSizeY - scrollY), s_palette, 0);
 }
 
 void VrScene::setCursor(const uint8 *data, int width, int height, int hotX, int hotY) {
@@ -165,10 +175,11 @@ void VrScene::publish(Screen *screen) {
 	scene.scrollX = Logic::_scriptVars[SCROLL_OFFSET_X];
 	scene.scrollY = Logic::_scriptVars[SCROLL_OFFSET_Y];
 
+	grabPalette();
 	uint32 current = 0, target = 0;
 	for (int i = 3; i < 184 * 3; i++) {
-		current += screen->_currentPalette[i];
-		target += screen->_targetPalette[i];
+		current += s_palette[i];
+		target += screen->_currentPalette[i] << 2;
 	}
 	scene.brightness = target ? MIN(1.0f, (float)current / target) : 1.0f;
 
@@ -176,7 +187,7 @@ void VrScene::publish(Screen *screen) {
 	if (!scene.background.width || paletteSum != current) {
 		paletteSum = current;
 		convert(scene.background, screen->_layerBlocks[0], screen->_scrnSizeX,
-		        screen->_scrnSizeX, screen->_scrnSizeY, screen->_currentPalette, -1);
+		        screen->_scrnSizeX, screen->_scrnSizeY, s_palette, -1);
 		scene.backgroundSerial++;
 	}
 
@@ -184,9 +195,9 @@ void VrScene::publish(Screen *screen) {
 	Graphics::Surface *surface = g_system->lockScreen();
 	if (surface && surface->format.bytesPerPixel == 1 && surface->h >= SCREEN_FULL_DEPTH) {
 		convert(scene.menuTop, (const uint8 *)surface->getPixels(), surface->pitch,
-		        SCREEN_WIDTH, 40, screen->_currentPalette, 0);
+		        SCREEN_WIDTH, 40, s_palette, 0);
 		convert(scene.menuBottom, (const uint8 *)surface->getBasePtr(0, SCREEN_FULL_DEPTH - 40), surface->pitch,
-		        SCREEN_WIDTH, 40, screen->_currentPalette, 0);
+		        SCREEN_WIDTH, 40, s_palette, 0);
 	}
 	g_system->unlockScreen();
 
@@ -194,7 +205,7 @@ void VrScene::publish(Screen *screen) {
 		scene.cursor = Bsvr::Image();
 	else
 		convert(scene.cursor, s_cursor.data(), s_cursorWidth, s_cursorWidth, s_cursorHeight,
-		        screen->_currentPalette, 255);
+		        s_palette, 255);
 
 	Bsvr::publish(g_system->getMillis());
 }
