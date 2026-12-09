@@ -55,6 +55,9 @@ public:
 	/** Records the foreground parallax layers. */
 	static void addForeground(Screen *screen);
 
+	/** Records the icon drawn in a slot of a menu bar (0 = top, 1 = bottom). */
+	static void menuIcon(uint8 bar, uint8 slot, uint32 resource, uint32 frame, bool selected);
+
 	static void setCursor(const uint8 *data, int width, int height, int hotX, int hotY);
 
 	/** Publishes the frame that is about to be shown. */

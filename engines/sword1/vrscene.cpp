@@ -66,6 +66,94 @@ void convert(Bsvr::Image &out, const uint8 *src, int pitch, int width, int heigh
 	}
 }
 
+// ---- Menu bars -----------------------------------------------------------
+
+const int kMenuSlots = SCREEN_WIDTH / 40;
+const int kMenuSide = 80; ///< Pixels of a slot in the Reforged icons (2x)
+
+/** The icon last drawn in each slot of the two bars (0 = top, 1 = bottom). */
+struct MenuSlot {
+	uint32 res = 0;
+	uint32 frame = 0;
+	bool selected = false;
+};
+MenuSlot s_slots[2][kMenuSlots];
+
+/** A Reforged menu icon exported by tools/reforged/menu.py: normal and highlighted. */
+struct MenuIconFile {
+	bool ok = false;
+	Common::Array<byte> rgba; ///< Two kMenuSide x kMenuSide images
+};
+Common::HashMap<uint32, MenuIconFile> s_menuIcons;
+/** Most opaque pixels seen for an icon in 1996, to tell how far a fade has got. */
+Common::HashMap<uint32, int> s_menuFull;
+
+const MenuIconFile &loadMenuIcon(uint32 res) {
+	MenuIconFile &icon = s_menuIcons[res];
+	if (icon.ok || !icon.rgba.empty() || !ConfMan.hasKey("bsvr_assets"))
+		return icon;
+	icon.rgba.resize(1); // tried: do not read the file again if it fails
+	const Common::FSNode node(ConfMan.getPath("bsvr_assets").appendComponent("menu")
+	                              .appendComponent(Common::String::format("%08x.bsmi", res)));
+	Common::SeekableReadStream *in = node.isReadable() ? node.createReadStream() : nullptr;
+	if (!in)
+		return icon;
+	if (in->readUint32BE() == MKTAG('B', 'S', 'M', 'I') && in->readUint32LE() == (uint32)kMenuSide) {
+		const uint32 packedSize = in->size() - in->pos();
+		Common::Array<byte> packed(packedSize);
+		unsigned long length = 2UL * kMenuSide * kMenuSide * 4;
+		Common::Array<byte> data(length);
+		if (in->read(packed.data(), packedSize) == packedSize &&
+		    Common::inflateZlib(data.data(), &length, packed.data(), packedSize) &&
+		    length == 2UL * kMenuSide * kMenuSide * 4) {
+			icon.rgba = data;
+			icon.ok = true;
+		}
+	}
+	delete in;
+	return icon;
+}
+
+/**
+ * Builds a bar at twice the resolution of the game: Reforged icons where the
+ * game has drawn one it knows, the game's own pixels elsewhere.
+ */
+void composeMenu(Bsvr::Image &out, int bar, const uint8 *src, int pitch) {
+	Bsvr::Image small;
+	convert(small, src, pitch, SCREEN_WIDTH, 40, s_palette, 0);
+	out.create(SCREEN_WIDTH * 2, 80);
+	for (int y = 0; y < 80; y++)
+		for (int x = 0; x < SCREEN_WIDTH * 2; x++)
+			memcpy(&out.rgba[(y * SCREEN_WIDTH * 2 + x) * 4], &small.rgba[((y / 2) * SCREEN_WIDTH + x / 2) * 4], 4);
+
+	for (int slot = 0; slot < kMenuSlots; slot++) {
+		const MenuSlot &s = s_slots[bar][slot];
+		if (!s.res)
+			continue;
+		const MenuIconFile &icon = loadMenuIcon(s.res);
+		if (!icon.ok)
+			continue;
+		int opaque = 0;
+		for (int y = 0; y < 40; y++)
+			for (int x = 0; x < 40; x++)
+				opaque += small.rgba[(y * SCREEN_WIDTH + slot * 40 + x) * 4 + 3] ? 1 : 0;
+		int &full = s_menuFull[s.res * 2 + (s.selected ? 1 : 0)];
+		full = MAX(full, opaque);
+		if (!opaque)
+			continue; // the game has not drawn it (or has faded it out)
+		const int alpha = MIN(256, opaque * 256 / full);
+		const byte *img = icon.rgba.data() + (s.selected ? 1 : 0) * kMenuSide * kMenuSide * 4;
+		for (int y = 0; y < kMenuSide; y++) {
+			for (int x = 0; x < kMenuSide; x++) {
+				byte *dst = &out.rgba[(y * SCREEN_WIDTH * 2 + slot * kMenuSide + x) * 4];
+				const byte *p = img + (y * kMenuSide + x) * 4;
+				memcpy(dst, p, 3);
+				dst[3] = p[3] * alpha >> 8;
+			}
+		}
+	}
+}
+
 /** A Reforged sprite exported by tools/reforged/sprites.py. */
 struct SprFile {
 	struct Tick {
@@ -391,6 +479,14 @@ void VrScene::addForeground(Screen *screen) {
 	        MIN<int>(SCREEN_DEPTH, screen->_scrnSizeY - scrollY), s_palette, 0);
 }
 
+void VrScene::menuIcon(uint8 bar, uint8 slot, uint32 resource, uint32 frame, bool selected) {
+	if (bar < 2 && slot < kMenuSlots) {
+		s_slots[bar][slot].res = resource;
+		s_slots[bar][slot].frame = frame;
+		s_slots[bar][slot].selected = selected;
+	}
+}
+
 void VrScene::setCursor(const uint8 *data, int width, int height, int hotX, int hotY) {
 	if (!Bsvr::enabled())
 		return;
@@ -429,10 +525,8 @@ void VrScene::publish(Screen *screen) {
 	// The menu bars are drawn straight to the screen, outside the room buffer
 	Graphics::Surface *surface = g_system->lockScreen();
 	if (surface && surface->format.bytesPerPixel == 1 && surface->h >= SCREEN_FULL_DEPTH) {
-		convert(scene.menuTop, (const uint8 *)surface->getPixels(), surface->pitch,
-		        SCREEN_WIDTH, 40, s_palette, 0);
-		convert(scene.menuBottom, (const uint8 *)surface->getBasePtr(0, SCREEN_FULL_DEPTH - 40), surface->pitch,
-		        SCREEN_WIDTH, 40, s_palette, 0);
+		composeMenu(scene.menuTop, 0, (const uint8 *)surface->getPixels(), surface->pitch);
+		composeMenu(scene.menuBottom, 1, (const uint8 *)surface->getBasePtr(0, SCREEN_FULL_DEPTH - 40), surface->pitch);
 	}
 	g_system->unlockScreen();
 

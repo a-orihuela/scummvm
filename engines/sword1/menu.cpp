@@ -27,6 +27,7 @@
 #include "common/system.h"
 #include "sword1/mouse.h"
 #include "sword1/screen.h"
+#include "sword1/vrscene.h"
 #include "sword1/logic.h"
 
 namespace Sword1 {
@@ -85,6 +86,7 @@ void MenuIcon::setSelect(bool pSel) {
 void MenuIcon::draw(const byte *fadeMask, int8 fadeStatus) {
 	uint16 x = _menuPos * 40;
 	uint16 y = (_menuType == MENU_TOP) ? (0) : (440);
+	VrScene::menuIcon(_menuType == MENU_TOP ? 0 : 1, _menuPos, _resId, _frame, _selected);
 	_screen->showFrame(x, y, _resId, _frame + (_selected ? 1 : 0), fadeMask, fadeStatus);
 }
 
