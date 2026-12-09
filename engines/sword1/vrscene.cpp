@@ -174,6 +174,98 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
 	return true;
 }
 
+/** The Reforged foreground of a room, exported by tools/vr/export.py. */
+struct ForegroundFile {
+	int room = -1;
+	int scale = 1;
+	int width = 0, height = 0; ///< In pixels of the file
+	Common::Array<byte> rgba;
+};
+
+ForegroundFile s_foreground;
+
+/** Loads the foreground of a room into s_foreground. False if there is none. */
+bool loadForeground(int room) {
+	if (s_foreground.room == room)
+		return !s_foreground.rgba.empty();
+	s_foreground = ForegroundFile();
+	s_foreground.room = room;
+	if (!ConfMan.hasKey("bsvr_assets"))
+		return false;
+	const Common::FSNode node(ConfMan.getPath("bsvr_assets").appendComponent("foreground")
+	                              .appendComponent(Common::String::format("room_%02d.bsfg", room)));
+	Common::SeekableReadStream *in = node.isReadable() ? node.createReadStream() : nullptr;
+	if (!in)
+		return false;
+	bool ok = false;
+	if (in->readUint32BE() == MKTAG('B', 'S', 'F', 'G')) {
+		const uint32 scale = in->readUint32LE(), width = in->readUint32LE(), height = in->readUint32LE();
+		const uint32 packedSize = in->size() - in->pos();
+		if (scale >= 1 && scale <= 8 && width >= (uint32)SCREEN_WIDTH * scale && height >= (uint32)SCREEN_DEPTH * scale &&
+		    width <= 16384 && height <= 16384) {
+			Common::Array<byte> packed(packedSize);
+			unsigned long length = (unsigned long)width * height * 4;
+			s_foreground.rgba.resize(length);
+			if (in->read(packed.data(), packedSize) == packedSize &&
+			    Common::inflateZlib(s_foreground.rgba.data(), &length, packed.data(), packedSize) &&
+			    length == (unsigned long)width * height * 4) {
+				s_foreground.scale = scale;
+				s_foreground.width = width;
+				s_foreground.height = height;
+				ok = true;
+			}
+		}
+	}
+	delete in;
+	if (!ok)
+		s_foreground.rgba.clear();
+	return ok;
+}
+
+/** Size in room pixels of a parallax layer of the game. */
+bool parallaxSize(const uint8 *data, int &width, int &height) {
+	if (!data)
+		return false;
+	width = READ_LE_UINT16(data + 16);
+	height = READ_LE_UINT16(data + 18);
+	return true;
+}
+
+/**
+ * Cuts the window out of the Reforged foreground, scrolled like the parallax
+ * of the game. False when the room has none or it does not match the game's.
+ */
+bool addReforgedForeground(int room, int roomW, int roomH, uint8 *first, uint8 *second) {
+	// Room 54 uses its first layer behind the background; two layers cannot be told apart
+	if (room == 54 || (first && second) || !loadForeground(room))
+		return false;
+	int paraW = 0, paraH = 0;
+	if (!parallaxSize(first ? first : second, paraW, paraH))
+		return false;
+	// The file must be the same picture as the layer it replaces, repainted
+	const int k = s_foreground.scale;
+	if (ABS(s_foreground.width / k - paraW) > 2 || ABS(s_foreground.height / k - paraH) > 2)
+		return false;
+		const int scrollX = Logic::_scriptVars[SCROLL_OFFSET_X];
+	const int scrollY = Logic::_scriptVars[SCROLL_OFFSET_Y];
+	// Same rule as Screen::renderParallax()
+	int x = roomW != SCREEN_WIDTH ? (int)(scrollX * ((s_foreground.width / (double)k - SCREEN_WIDTH) / (roomW - SCREEN_WIDTH))) : 0;
+	int y = roomH != SCREEN_DEPTH ? (int)(scrollY * ((s_foreground.height / (double)k - SCREEN_DEPTH) / (roomH - SCREEN_DEPTH))) : 0;
+	const int w = SCREEN_WIDTH * k, h = SCREEN_DEPTH * k;
+	x = CLIP(x * k, 0, s_foreground.width - w);
+	y = CLIP(y * k, 0, s_foreground.height - h);
+
+	Bsvr::Image &out = Bsvr::pending().foreground;
+	out.width = w;
+	out.height = h;
+	out.rgba.resize(w * h * 4);
+	for (int row = 0; row < h; row++)
+		memcpy(out.rgba.data() + row * w * 4, s_foreground.rgba.data() + ((y + row) * s_foreground.width + x) * 4, w * 4);
+	Bsvr::pending().foregroundWidth = SCREEN_WIDTH;
+	Bsvr::pending().foregroundHeight = SCREEN_DEPTH;
+	return true;
+}
+
 } // End of anonymous namespace
 
 void VrScene::newRoom(Screen *screen) {
@@ -193,6 +285,7 @@ void VrScene::beginFrame(Screen *) {
 		return;
 	Bsvr::pending().sprites.clear();
 	Bsvr::pending().foreground = Bsvr::Image();
+	Bsvr::pending().foregroundWidth = Bsvr::pending().foregroundHeight = 0;
 	grabPalette();
 }
 
@@ -270,6 +363,8 @@ void VrScene::addForeground(Screen *screen) {
 	uint8 *first = screen->_currentScreen != 54 ? screen->_parallax[0] : nullptr;
 	uint8 *second = screen->_parallax[1];
 	if (!first && !second)
+		return;
+	if (addReforgedForeground(screen->_currentScreen, screen->_scrnSizeX, screen->_scrnSizeY, first, second))
 		return;
 
 	// Render the parallax alone on an empty room buffer

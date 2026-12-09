@@ -68,7 +68,8 @@ struct Scene {
 	Image background;               ///< The game's own background, drawn if there is no replacement
 	uint32 backgroundSerial = 0;
 	Common::Array<Sprite> sprites;  ///< In painting order
-	Image foreground;               ///< Parallax layer, size of the visible window
+	Image foreground;               ///< Parallax layer over the visible window
+	float foregroundWidth = 0, foregroundHeight = 0; ///< Window pixels it covers; 0 = its own size
 	Image menuTop, menuBottom;
 	Image cursor;
 	int cursorHotX = 0, cursorHotY = 0;

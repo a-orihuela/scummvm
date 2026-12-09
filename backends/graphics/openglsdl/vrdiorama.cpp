@@ -486,7 +486,9 @@ void VrDiorama::draw(const Bsvr::Scene &scene, int width, int height, const floa
 		const bool isFront = i == scene.sprites.size() || scene.sprites[i].layer == Bsvr::kLayerFront;
 		if (isFront && !foregroundDrawn) {
 			if (scene.foreground.width)
-				d.drawScreenRect(d.foreground, 0, kMenuDepth, scene.foreground.width, scene.foreground.height,
+				d.drawScreenRect(d.foreground, 0, kMenuDepth,
+				                 scene.foregroundWidth > 0 ? scene.foregroundWidth : scene.foreground.width,
+				                 scene.foregroundHeight > 0 ? scene.foregroundHeight : scene.foreground.height,
 				                 distanceFor(0.9f, d.stage.screen, d.stage.relief));
 			foregroundDrawn = true;
 		}
