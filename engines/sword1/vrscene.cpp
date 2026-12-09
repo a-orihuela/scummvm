@@ -75,7 +75,7 @@ struct SprFile {
 	struct Img {
 		uint32 w, h, size, offset;
 	};
-	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored)
+	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored), 2: mega cycle (same, phase-mapped)
 	uint32 scale = 1; ///< Pixels per room pixel
 	Common::Array<Tick> ticks;
 	Common::Array<Img> images;
@@ -152,7 +152,8 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
 	if (!file)
 		return false;
 	// Same number of frames: one to one. Otherwise a room animation keeps its phase
-	// (frame / frameCount) in the Reforged cycle; a mega has no such correspondence.
+	// (frame / frameCount) in the Reforged cycle, and so does a mega cycle (kind 2: talking,
+	// resting); a walking mega (kind 1) has no such correspondence.
 	uint32 tick = source.frame;
 	if (source.frameCount && file->ticks.size() != source.frameCount) {
 		if (file->kind == 1 || file->ticks.empty())
@@ -166,7 +167,7 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
 	sprite.image = *image;
 	sprite.width = image->width * k;
 	sprite.height = image->height * k;
-	if (file->kind == 1) {
+	if (file->kind == 1 || file->kind == 2) {
 		const float s = source.scale / 256.0f;
 		sprite.width *= s;
 		sprite.height *= s;
