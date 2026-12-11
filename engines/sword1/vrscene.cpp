@@ -163,7 +163,7 @@ struct SprFile {
 	struct Img {
 		uint32 w, h, size, offset;
 	};
-	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored), 2: mega cycle (same, phase-mapped), 3: trimmed cells fitted to the 1996 sprite (phase-mapped)
+	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored), 2: mega cycle (same, phase-mapped), 3: trimmed cells, placed in the room when registered (x != kUnplaced) or else fitted to the 1996 sprite (phase-mapped)
 	uint32 scale = 1; ///< Pixels per room pixel
 	Common::Array<Tick> ticks;
 	Common::Array<Img> images;
@@ -171,6 +171,8 @@ struct SprFile {
 	Bsvr::Image cache; ///< Last image decoded
 	int cached = -1;
 };
+
+const int32 kUnplaced = -2147483647 - 1; ///< Position of a kind 3 cell without a place in the room
 
 Common::HashMap<uint32, SprFile *> s_sprites; // nullptr: no replacement
 
@@ -277,7 +279,11 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8
 	sprite.image = *image;
 	sprite.width = image->width * k;
 	sprite.height = image->height * k;
-	if (file->kind == 3) {
+	if (file->kind == 3 && file->ticks[tick].x != kUnplaced) {
+		// Registered against frames with a real position (tools/reforged/sprites.py): same place as them
+		sprite.x = file->ticks[tick].x * k;
+		sprite.y = file->ticks[tick].y * k;
+	} else if (file->kind == 3) {
 		// Centre of the opaque part and its lower edge, as the 1996 frame is drawn
 		Bsvr::Image old;
 		convert(old, data, dataWidth, dataWidth, dataHeight, s_palette, 0);
@@ -292,7 +298,12 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8
 		if (source.resource == 0x0603000D) {
 			// The fall (CHNFNT): lower edge at the start of the cycle (standing, sitting), head
 			// at its end; in between the anchor slides.
-			const float t = source.frameCount > 1 ? MIN(1.0f, (float)source.frame / (source.frameCount - 1)) : 0.0f;
+			// The slide covers the cells that have no place of their own (the placed ones come first).
+			uint32 first = 0;
+			while (first < file->ticks.size() && file->ticks[first].x != kUnplaced)
+				first++;
+			const uint32 last = file->ticks.size() - 1;
+			const float t = last > first ? CLIP((float)((int)tick - (int)first) / (last - first), 0.0f, 1.0f) : 0.0f;
 			const float bottomY = (y1 + 1) - sprite.height, topY = (float)y0;
 			sprite.x = centreX - sprite.width * 0.5f;
 			sprite.y += bottomY + (topY - bottomY) * t;
