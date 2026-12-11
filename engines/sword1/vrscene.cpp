@@ -288,14 +288,25 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8
 		}
 		debug(2, "vr fit %08x frame %u: 1996 %dx%d, Reforged %.1fx%.1f", source.resource, source.frame,
 		      x1 - x0 + 1, y1 - y0 + 1, sprite.width, sprite.height);
-		sprite.x += (x0 + x1 + 1) * 0.5f - sprite.width * 0.5f;
-		// The head (top of the opaque part) is the steady point of these sitting/slumped figures:
-		// the lower edge moves with the legs and arms of each cell and made them bob. Only the
-		// fall (CHNFNT) starts anchored at the lower edge and slides to the head by its end.
-		const float t = source.resource != 0x0603000D ? 1.0f :
-		                (source.frameCount > 1 ? MIN(1.0f, (float)source.frame / (source.frameCount - 1)) : 0.0f);
-		const float bottomY = (y1 + 1) - sprite.height, topY = (float)y0;
-		sprite.y += bottomY + (topY - bottomY) * t;
+		const float centreX = sprite.x + (x0 + x1 + 1) * 0.5f;
+		if (source.resource == 0x0603000D) {
+			// The fall (CHNFNT): lower edge at the start of the cycle (standing, sitting), head
+			// at its end; in between the anchor slides.
+			const float t = source.frameCount > 1 ? MIN(1.0f, (float)source.frame / (source.frameCount - 1)) : 0.0f;
+			const float bottomY = (y1 + 1) - sprite.height, topY = (float)y0;
+			sprite.x = centreX - sprite.width * 0.5f;
+			sprite.y += bottomY + (topY - bottomY) * t;
+		} else {
+			// Loops (sitting, talking, crying): every body part moves from cell to cell, and so
+			// does the 1996 frame, so no part of either is a fixed point. The first frame seen
+			// fixes the place (centre and head) and the rest keep it.
+			static Common::HashMap<uint32, Common::Pair<float, float> > anchors;
+			if (!anchors.contains(source.resource))
+				anchors[source.resource] = Common::Pair<float, float>(centreX, sprite.y + y0);
+			const Common::Pair<float, float> &anchor = anchors[source.resource];
+			sprite.x = anchor.first - sprite.width * 0.5f;
+			sprite.y = anchor.second;
+		}
 	} else if (file->kind == 1 || file->kind == 2) {
 		const float s = source.scale / 256.0f;
 		sprite.width *= s;
