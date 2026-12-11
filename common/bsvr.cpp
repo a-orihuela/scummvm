@@ -32,6 +32,11 @@ bool enabled() {
 	       (ConfMan.hasKey("bsvr_preview") && ConfMan.getBool("bsvr_preview"));
 }
 
+Coverage &coverage() {
+	static Coverage c;
+	return c;
+}
+
 Scene &pending() {
 	if (!s_pending)
 		s_pending = new Scene();

@@ -75,6 +75,18 @@ struct Scene {
 	int cursorHotX = 0, cursorHotY = 0;
 };
 
+/**
+ * Where the cut-outs of the room's scene (.bses) are opaque, in room pixels. The renderer fills it
+ * when it loads the scene; the engine erases a sprite with the game's priority layers only there,
+ * since elsewhere nothing of the new art would cover it.
+ */
+struct Coverage {
+	int room = -1;
+	int width = 0, height = 0;
+	Common::Array<byte> opaque;
+};
+Coverage &coverage();
+
 /** True when the config asks for VR or for its desktop preview. */
 bool enabled();
 

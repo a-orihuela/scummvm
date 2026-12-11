@@ -486,6 +486,11 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 	const int lastRow = MIN<int>((bottom - 1) / SCRNGRID_Y, screen->_gridSizeY - 1);
 	const int imageW = sprite.image.width, imageH = sprite.image.height;
 
+	// With a scene (.bses) the cut-outs are drawn under the sprites: erase one only where a cut-out
+	// covers that room pixel, or its legs would vanish over bare background
+	const Bsvr::Coverage &cover = Bsvr::coverage();
+	const bool onlyCovered = cover.room == screen->_currentScreen;
+
 	for (int column = left / SCRNGRID_X; column <= (right - 1) / SCRNGRID_X; column++) {
 		for (int level = totalLayers - 2; level >= 0; level--) {
 			for (int row = lastRow; row >= top / SCRNGRID_Y; row--) {
@@ -502,6 +507,11 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 					for (int bx = 0; bx < SCRNGRID_X; bx++) {
 						if (!block[by * SCRNGRID_X + bx])
 							continue;
+						if (onlyCovered) {
+							const int rx = column * SCRNGRID_X + bx, ry = row * SCRNGRID_Y + by;
+							if (rx >= cover.width || ry >= cover.height || !cover.opaque[ry * cover.width + rx])
+								continue;
+						}
 						const int x0 = MAX<int>(0, (int)floorf((column * SCRNGRID_X + bx - sprite.x) * kx));
 						const int x1 = MIN<int>(imageW, (int)ceilf((column * SCRNGRID_X + bx + 1 - sprite.x) * kx));
 						for (int sy = y0; sy < y1; sy++)

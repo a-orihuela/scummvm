@@ -263,6 +263,7 @@ struct VrDiorama::Impl {
 
 	void clearScene() {
 		hasScene = false;
+		Bsvr::coverage().room = -1;
 		for (uint i = 0; i < elements.size(); i++)
 			glDeleteTextures(1, &elements[i].texture);
 		elements.clear();
@@ -275,8 +276,36 @@ struct VrDiorama::Impl {
 		back.depths.clear();
 	}
 
+	/** Marks in Bsvr::coverage() the room pixels where a cut-out with this box is opaque. */
+	void paintCoverage(const byte *rgba, int width, int height, const float *box) {
+		Bsvr::Coverage &c = Bsvr::coverage();
+		const float bw = box[2] - box[0], bh = box[3] - box[1];
+		if (bw <= 0 || bh <= 0)
+			return;
+		const int xa = MAX(0, (int)floorf(box[0])), xb = MIN(c.width, (int)ceilf(box[2]));
+		const int ya = MAX(0, (int)floorf(box[1])), yb = MIN(c.height, (int)ceilf(box[3]));
+		for (int y = ya; y < yb; y++) {
+			for (int x = xa; x < xb; x++) {
+				// Any opaque pixel of the texture under this room pixel counts
+				const int i0 = CLIP<int>((int)((x - box[0]) / bw * width), 0, width - 1);
+				const int i1 = CLIP<int>((int)((x + 1 - box[0]) / bw * width), i0 + 1, width);
+				const int j0 = CLIP<int>((int)((y - box[1]) / bh * height), 0, height - 1);
+				const int j1 = CLIP<int>((int)((y + 1 - box[1]) / bh * height), j0 + 1, height);
+				bool opaque = false;
+				for (int j = j0; j < j1 && !opaque; j++)
+					for (int i = i0; i < i1; i++)
+						if (rgba[(j * width + i) * 4 + 3] > 127) {
+							opaque = true;
+							break;
+						}
+				if (opaque)
+					c.opaque[y * c.width + x] = 1;
+			}
+		}
+	}
+
 	/** Reads a texture block of a .bses and uploads it into `texture`. */
-	bool readTexture(Common::File &file, GLuint &texture, AlphaMask *mask = nullptr) {
+	bool readTexture(Common::File &file, GLuint &texture, AlphaMask *mask = nullptr, const float *box = nullptr) {
 		const int32 width = file.readSint32LE(), height = file.readSint32LE();
 		const uint32 packedSize = file.readUint32LE();
 		if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || packedSize == 0 ||
@@ -292,6 +321,8 @@ struct VrDiorama::Impl {
 		upload(texture, pixels.data(), width, height);
 		if (mask)
 			mask->build(pixels.data(), width, height);
+		if (box)
+			paintCoverage(pixels.data(), width, height, box);
 		return true;
 	}
 
@@ -325,6 +356,12 @@ struct VrDiorama::Impl {
 		if (file.eos() || file.err())
 			return false;
 		elements.resize(count);
+		Bsvr::Coverage &cover = Bsvr::coverage();
+		cover.room = -1;
+		cover.width = 2048;
+		cover.height = 1024;
+		cover.opaque.clear();
+		cover.opaque.resize(cover.width * cover.height);
 		for (int i = 0; i < count; i++) {
 			Element &e = elements[i];
 			e.strips = file.readSint32LE();
@@ -337,9 +374,11 @@ struct VrDiorama::Impl {
 			e.depths.resize(e.strips + 1);
 			for (int k = 0; k <= e.strips; k++)
 				e.depths[k] = file.readFloatLE();
-			if (file.eos() || !readTexture(file, e.texture, &e.mask))
+			const float box[4] = {e.x0, e.y0, e.x1, e.y1};
+			if (file.eos() || !readTexture(file, e.texture, &e.mask, box))
 				return false;
 		}
+		cover.room = number;
 		if (hasForeground) {
 			for (int i = 0; i < 4; i++)
 				fgBox[i] = file.readFloatLE();
