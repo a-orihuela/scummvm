@@ -291,8 +291,9 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8
 		sprite.x += (x0 + x1 + 1) * 0.5f - sprite.width * 0.5f;
 		// Lower edge at the start of the cycle (standing, sitting), top (head) at its end: a
 		// waitress slumped over the sofa is 1996's 79 px tall but Reforged's 50 px, and with the
-		// lower edge she sank to the foot of the sofa. In between, the anchor slides.
-		const float t = source.frameCount > 1 ? MIN(1.0f, (float)source.frame / (source.frameCount - 1)) : 0.0f;
+		// lower edge she sank to the foot of the sofa. In between, the anchor slides. Only for that
+		// fall (CHNFNT): the other sheets (chnupp, ...) are loops, and sliding made them bob.
+		const float t = source.resource == 0x0603000D && source.frameCount > 1 ? MIN(1.0f, (float)source.frame / (source.frameCount - 1)) : 0.0f;
 		const float bottomY = (y1 + 1) - sprite.height, topY = (float)y0;
 		sprite.y += bottomY + (topY - bottomY) * t;
 	} else if (file->kind == 1 || file->kind == 2) {
