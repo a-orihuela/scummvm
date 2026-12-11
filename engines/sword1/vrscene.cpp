@@ -163,7 +163,7 @@ struct SprFile {
 	struct Img {
 		uint32 w, h, size, offset;
 	};
-	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored), 2: mega cycle (same, phase-mapped)
+	uint32 kind = 0;  ///< 0: room animation, 1: mega (whole cell, feet anchored), 2: mega cycle (same, phase-mapped), 3: trimmed cells fitted to the 1996 sprite (phase-mapped)
 	uint32 scale = 1; ///< Pixels per room pixel
 	Common::Array<Tick> ticks;
 	Common::Array<Img> images;
@@ -232,8 +232,30 @@ const Bsvr::Image *decodeImage(SprFile *file, uint32 tick) {
 	return &file->cache;
 }
 
-/** Puts the Reforged version of a sprite in its place. False if there is none. */
-bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
+/** Opaque bounding box of an image, in its pixels. False if it is empty. */
+bool opaqueBounds(const Bsvr::Image &image, int &x0, int &y0, int &x1, int &y1) {
+	x0 = image.width;
+	y0 = image.height;
+	x1 = y1 = -1;
+	for (int y = 0; y < (int)image.height; y++) {
+		for (int x = 0; x < (int)image.width; x++) {
+			if (image.rgba[(y * image.width + x) * 4 + 3]) {
+				x0 = MIN(x0, x);
+				x1 = MAX(x1, x);
+				y0 = MIN(y0, y);
+				y1 = MAX(y1, y);
+			}
+		}
+	}
+	return x1 >= 0;
+}
+
+/**
+ * Puts the Reforged version of a sprite in its place. False if there is none.
+ * The sprite is already placed where the game draws its 1996 frame (data, width x height):
+ * kind 3 files hold trimmed cells without a position and are aligned to its opaque part.
+ */
+bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8 *data, int dataWidth, int dataHeight) {
 	if (!source.resource)
 		return false;
 	SprFile *file = loadSprites(source.resource);
@@ -255,7 +277,18 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source) {
 	sprite.image = *image;
 	sprite.width = image->width * k;
 	sprite.height = image->height * k;
-	if (file->kind == 1 || file->kind == 2) {
+	if (file->kind == 3) {
+		// Centre of the opaque part and its lower edge, as the 1996 frame is drawn
+		Bsvr::Image old;
+		convert(old, data, dataWidth, dataWidth, dataHeight, s_palette, 0);
+		int x0, y0, x1, y1;
+		if (!opaqueBounds(old, x0, y0, x1, y1))
+			return false;
+		debug(2, "vr fit %08x frame %u: 1996 %dx%d, Reforged %.1fx%.1f", source.resource, source.frame,
+		      x1 - x0 + 1, y1 - y0 + 1, sprite.width, sprite.height);
+		sprite.x += (x0 + x1 + 1) * 0.5f - sprite.width * 0.5f;
+		sprite.y += (y1 + 1) - sprite.height;
+	} else if (file->kind == 1 || file->kind == 2) {
 		const float s = source.scale / 256.0f;
 		sprite.width *= s;
 		sprite.height *= s;
@@ -401,7 +434,7 @@ void VrScene::addSprite(Screen *screen, const uint8 *data, int x, int y, int wid
 			      file ? (int)file->ticks.size() : -1, file ? (int)file->kind : -1);
 		}
 	}
-	if (!replaceSprite(sprite, source))
+	if (!replaceSprite(sprite, source, data, width, height))
 		convert(sprite.image, data, width, width, height, s_palette, 0);
 
 	const int totalLayers = Screen::_roomDefTable[screen->_currentScreen].totalLayers;
