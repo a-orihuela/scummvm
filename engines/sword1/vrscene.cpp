@@ -282,8 +282,10 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8
 		Bsvr::Image old;
 		convert(old, data, dataWidth, dataWidth, dataHeight, s_palette, 0);
 		int x0, y0, x1, y1;
-		if (!opaqueBounds(old, x0, y0, x1, y1))
+		if (!opaqueBounds(old, x0, y0, x1, y1)) {
+			sprite.width = sprite.height = 0; // back to the 1996 sprite, at its own size
 			return false;
+		}
 		debug(2, "vr fit %08x frame %u: 1996 %dx%d, Reforged %.1fx%.1f", source.resource, source.frame,
 		      x1 - x0 + 1, y1 - y0 + 1, sprite.width, sprite.height);
 		sprite.x += (x0 + x1 + 1) * 0.5f - sprite.width * 0.5f;
