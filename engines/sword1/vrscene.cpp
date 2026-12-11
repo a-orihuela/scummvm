@@ -289,7 +289,12 @@ bool replaceSprite(Bsvr::Sprite &sprite, const SpriteSource &source, const uint8
 		debug(2, "vr fit %08x frame %u: 1996 %dx%d, Reforged %.1fx%.1f", source.resource, source.frame,
 		      x1 - x0 + 1, y1 - y0 + 1, sprite.width, sprite.height);
 		sprite.x += (x0 + x1 + 1) * 0.5f - sprite.width * 0.5f;
-		sprite.y += (y1 + 1) - sprite.height;
+		// Lower edge at the start of the cycle (standing, sitting), top (head) at its end: a
+		// waitress slumped over the sofa is 1996's 79 px tall but Reforged's 50 px, and with the
+		// lower edge she sank to the foot of the sofa. In between, the anchor slides.
+		const float t = source.frameCount > 1 ? MIN(1.0f, (float)source.frame / (source.frameCount - 1)) : 0.0f;
+		const float bottomY = (y1 + 1) - sprite.height, topY = (float)y0;
+		sprite.y += bottomY + (topY - bottomY) * t;
 	} else if (file->kind == 1 || file->kind == 2) {
 		const float s = source.scale / 256.0f;
 		sprite.width *= s;
