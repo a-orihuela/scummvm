@@ -32,6 +32,7 @@
 #include "backends/platform/sdl/sdl-sys.h"
 #include "common/array.h"
 #include "common/bsvr.h"
+#include "common/compression/deflate.h"
 #include "common/config-manager.h"
 #include "common/events.h"
 #include "common/file.h"
@@ -74,6 +75,8 @@ struct Layer {
 	GLuint texture = 0;
 	GLuint list = 0; // display list of the mesh, rebuilt when the mesh changes
 	int cols = 0, rows = 0;
+	// Box in room pixels covered by the mesh; bw = 0: the whole room. A scene (.bses) is taller than the room.
+	float bx = 0, by = 0, bw = 0, bh = 0;
 	Common::Array<float> depths;
 	Common::Array<uint32> index;
 	Common::Array<Vertex> vertices;
@@ -81,10 +84,20 @@ struct Layer {
 	float depthAt(float px, float py) const {
 		if (depths.empty())
 			return 0.5f;
-		const int i = CLIP<int>((int)(px / kCell + 0.5f), 0, cols - 1);
-		const int j = CLIP<int>((int)(py / kCell + 0.5f), 0, rows - 1);
+		const float cw = bw > 0 ? bw / (cols - 1) : kCell, ch = bh > 0 ? bh / (rows - 1) : kCell;
+		const int i = CLIP<int>((int)((px - bx) / cw + 0.5f), 0, cols - 1);
+		const int j = CLIP<int>((int)((py - by) / ch + 0.5f), 0, rows - 1);
 		return depths[j * cols + i];
 	}
+};
+
+/** A cut-out of a scene: columns of equal width, each with its own depth, drawn from far to near. */
+struct Element {
+	GLuint texture = 0;
+	int strips = 1;
+	float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+	Common::Array<float> depths;
+	Common::Array<Vertex> vertices; // 2 rows of strips + 1 vertices
 };
 
 void upload(GLuint &texture, const byte *rgba, int width, int height) {
@@ -109,6 +122,13 @@ struct VrDiorama::Impl {
 	bool replaced = false; // using the asset's background instead of the game's
 	uint32 backgroundSerial = 0, serial = 0;
 	Layer front, back;
+	// Scene of the room (room_NN.bses, tools/vr/escena_pack.py): background mesh in `front`, cut-outs
+	// in front of it and a foreground wider than the room. Replaces the room's .bsvr and .bsfg.
+	bool hasScene = false;
+	Common::Array<Element> elements;
+	GLuint sceneForeground = 0;
+	float fgBox[4] = {0, 0, 0, 0}, fgParallax = 0;
+	Vertex fgVertices[4];
 	GLuint foreground = 0, menuTop = 0, menuBottom = 0, cursor = 0;
 	Common::Array<GLuint> sprites;
 	uint32 previewFrames = 0;
@@ -181,6 +201,10 @@ struct VrDiorama::Impl {
 	bool load(int number) {
 		if (!ConfMan.hasKey("bsvr_assets"))
 			return false;
+		clearScene();
+		if (loadScene(number))
+			return true;
+		clearScene();
 		const Common::FSNode node(ConfMan.getPath("bsvr_assets").appendComponent(Common::String::format("room_%02d.bsvr", number)));
 		Common::File file;
 		if (!node.exists() || !file.open(node))
@@ -202,6 +226,157 @@ struct VrDiorama::Impl {
 		if (header[6] && !readLayer(file, back, header[7], header[8], cols, rows))
 			return false;
 		return true;
+	}
+
+	void clearScene() {
+		hasScene = false;
+		for (uint i = 0; i < elements.size(); i++)
+			glDeleteTextures(1, &elements[i].texture);
+		elements.clear();
+		if (sceneForeground) {
+			glDeleteTextures(1, &sceneForeground);
+			sceneForeground = 0;
+		}
+		front.bx = front.by = front.bw = front.bh = 0;
+		front.depths.clear();
+		back.depths.clear();
+	}
+
+	/** Reads a texture block of a .bses and uploads it into `texture`. */
+	bool readTexture(Common::File &file, GLuint &texture) {
+		const int32 width = file.readSint32LE(), height = file.readSint32LE();
+		const uint32 packedSize = file.readUint32LE();
+		if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || packedSize == 0 ||
+		        (int64)packedSize > file.size() - file.pos())
+			return false;
+		Common::Array<byte> packed(packedSize), pixels;
+		unsigned long length = (unsigned long)width * height * 4;
+		pixels.resize(length);
+		if (file.read(packed.data(), packedSize) != packedSize ||
+		        !Common::inflateZlib(pixels.data(), &length, packed.data(), packedSize) ||
+		        length != (unsigned long)width * height * 4)
+			return false;
+		upload(texture, pixels.data(), width, height);
+		return true;
+	}
+
+	/** Reads <bsvr_assets>/room_NN.bses, see tools/vr/escena_pack.py. */
+	bool loadScene(int number) {
+		const Common::FSNode node(ConfMan.getPath("bsvr_assets").appendComponent(Common::String::format("room_%02d.bses", number)));
+		Common::File file;
+		if (!node.exists() || !file.open(node))
+			return false;
+		if (file.readUint32BE() != MKTAG('B', 'S', 'E', 'S') || file.readUint32LE() != 1)
+			return false;
+		const float x0 = file.readFloatLE(), y0 = file.readFloatLE(), x1 = file.readFloatLE(), y1 = file.readFloatLE();
+		fgParallax = file.readFloatLE();
+		const int32 cols = file.readSint32LE(), rows = file.readSint32LE();
+		const int32 count = file.readSint32LE(), hasForeground = file.readSint32LE();
+		if (cols < 2 || rows < 2 || cols > 4096 || rows > 4096 || count < 0 || count > 256 || x1 <= x0 || y1 <= y0) {
+			warning("VR: bad header in %s", node.getName().c_str());
+			return false;
+		}
+		front.bx = x0;
+		front.by = y0;
+		front.bw = x1 - x0;
+		front.bh = y1 - y0;
+		front.cols = cols;
+		front.rows = rows;
+		if (!readTexture(file, front.texture))
+			return false;
+		front.depths.resize(cols * rows);
+		for (uint i = 0; i < front.depths.size(); i++)
+			front.depths[i] = file.readUint16LE() / 65535.0f;
+		if (file.eos() || file.err())
+			return false;
+		elements.resize(count);
+		for (int i = 0; i < count; i++) {
+			Element &e = elements[i];
+			e.strips = file.readSint32LE();
+			if (e.strips < 1 || e.strips > 256)
+				return false;
+			e.x0 = file.readFloatLE();
+			e.y0 = file.readFloatLE();
+			e.x1 = file.readFloatLE();
+			e.y1 = file.readFloatLE();
+			e.depths.resize(e.strips + 1);
+			for (int k = 0; k <= e.strips; k++)
+				e.depths[k] = file.readFloatLE();
+			if (file.eos() || !readTexture(file, e.texture))
+				return false;
+		}
+		if (hasForeground) {
+			for (int i = 0; i < 4; i++)
+				fgBox[i] = file.readFloatLE();
+			file.readFloatLE(); // depth: always the nearest
+			if (!readTexture(file, sceneForeground))
+				return false;
+		}
+		hasScene = true;
+		return true;
+	}
+
+	/** Positions of the cut-outs and the foreground, built centred like the mesh. */
+	void buildScene() {
+		Stage s = stage;
+		s.scrollX = (roomWidth - kWindowWidth) / 2;
+		s.scrollY = (roomHeight - kWindowDepth) / 2;
+		for (uint k = 0; k < elements.size(); k++) {
+			Element &e = elements[k];
+			e.vertices.resize(2 * (e.strips + 1));
+			for (int i = 0; i <= e.strips; i++) {
+				const float u = (float)i / e.strips, x = e.x0 + (e.x1 - e.x0) * u;
+				const Vec3 top = roomPoint(s, x, e.y0, e.depths[i]), bottom = roomPoint(s, x, e.y1, e.depths[i]);
+				const Vertex a = {top.x, top.y, top.z, u, 0}, b = {bottom.x, bottom.y, bottom.z, u, 1};
+				e.vertices[i] = a;
+				e.vertices[e.strips + 1 + i] = b;
+			}
+		}
+		const float px[4] = {fgBox[0], fgBox[2], fgBox[2], fgBox[0]}, py[4] = {fgBox[1], fgBox[1], fgBox[3], fgBox[3]};
+		const float us[4] = {0, 1, 1, 0}, vs[4] = {0, 0, 1, 1};
+		for (int i = 0; i < 4; i++) {
+			const Vec3 p = roomPoint(s, px[i], py[i], 1);
+			const Vertex v = {p.x, p.y, p.z, us[i], vs[i]};
+			fgVertices[i] = v;
+		}
+	}
+
+	void drawElement(const Element &e) {
+		if (!e.texture)
+			return;
+		glBindTexture(GL_TEXTURE_2D, e.texture);
+		glBegin(GL_TRIANGLE_STRIP);
+		for (int i = 0; i <= e.strips; i++) {
+			const Vertex &top = e.vertices[i], &bottom = e.vertices[e.strips + 1 + i];
+			glTexCoord2f(top.u, top.v);
+			glVertex3f(top.x, top.y, top.z);
+			glTexCoord2f(bottom.u, bottom.v);
+			glVertex3f(bottom.x, bottom.y, bottom.z);
+		}
+		glEnd();
+	}
+
+	/** The foreground of the scene: wider than the room and moving faster than it, like the game's parallax. */
+	void drawSceneForeground() {
+		if (!sceneForeground)
+			return;
+		const Vec3 offset = scrollOffset(stage);
+		Stage centred = stage;
+		centred.scrollX = (roomWidth - kWindowWidth) / 2;
+		centred.scrollY = (roomHeight - kWindowDepth) / 2;
+		const Vec3 built = scrollOffset(centred);
+		const float nearScale = distanceFor(1, stage.screen, stage.relief) / stage.screen;
+		const float shift = -fgParallax * (stage.scrollX - centred.scrollX) * kPixel * nearScale;
+		glPushMatrix();
+		glTranslatef(offset.x - built.x + shift, offset.y - built.y, 0);
+		glBindTexture(GL_TEXTURE_2D, sceneForeground);
+		glBegin(GL_QUADS);
+		for (int i = 0; i < 4; i++) {
+			glTexCoord2f(fgVertices[i].u, fgVertices[i].v);
+			glVertex3f(fgVertices[i].x, fgVertices[i].y, fgVertices[i].z);
+		}
+		glEnd();
+		glPopMatrix();
 	}
 
 	bool readLayer(Common::File &file, Layer &layer, int width, int height, int cols, int rows) {
@@ -243,7 +418,8 @@ struct VrDiorama::Impl {
 		for (int j = 0, k = 0; j < rows; j++) {
 			for (int i = 0; i < cols; i++, k++) {
 				const float u = (float)i / (cols - 1), v = (float)j / (rows - 1);
-				const Vec3 p = roomPoint(s, u * roomWidth, v * roomHeight, layer.depths[k]);
+				const float w = layer.bw > 0 ? layer.bw : roomWidth, h = layer.bh > 0 ? layer.bh : roomHeight;
+				const Vec3 p = roomPoint(s, layer.bx + u * w, layer.by + v * h, layer.depths[k]);
 				Vertex vertex = {p.x, p.y, p.z, u, v};
 				layer.vertices[k] = vertex;
 			}
@@ -343,7 +519,9 @@ struct VrDiorama::Impl {
 	void clipToWindow(bool on) {
 		const double kx = kWindowWidth * 0.5 * kPixel / stage.screen;
 		const double ky = kWindowDepth * 0.5 * kPixel / stage.screen;
-		const double planes[4][4] = {{1, 0, -kx, 0}, {-1, 0, -kx, 0}, {0, 1, -ky, 0}, {0, -1, -ky, 0}};
+		// A scene reaches above the room: its extra height shows over the top of the window
+		const double kTop = (kWindowDepth * 0.5 + (hasScene ? MAX(0.0f, -front.by) : 0.0f)) * kPixel / stage.screen;
+		const double planes[4][4] = {{1, 0, -kx, 0}, {-1, 0, -kx, 0}, {0, 1, -ky, 0}, {0, -1, -kTop, 0}};
 		for (int i = 0; i < 4; i++) {
 			if (on) {
 				glClipPlane(GL_CLIP_PLANE0 + i, planes[i]);
@@ -378,6 +556,7 @@ VrDiorama::~VrDiorama() {
 		glDeleteLists(_impl->back.list, 1);
 	if (!_impl->sprites.empty())
 		glDeleteTextures(_impl->sprites.size(), _impl->sprites.data());
+	_impl->clearScene();
 	delete _impl;
 }
 
@@ -408,6 +587,8 @@ void VrDiorama::update(const Bsvr::Scene &scene) {
 		d.buildMesh(d.front, hasBack ? kMaxJump : 2.0f);
 		if (hasBack)
 			d.buildMesh(d.back, kMaxJump);
+		if (d.hasScene)
+			d.buildScene();
 	}
 	if (!d.replaced && scene.background.width && scene.backgroundSerial != d.backgroundSerial) {
 		d.backgroundSerial = scene.backgroundSerial;
@@ -476,6 +657,10 @@ void VrDiorama::draw(const Bsvr::Scene &scene, int width, int height, const floa
 	glTranslatef(offset.x - built.x, offset.y - built.y, 0);
 	d.drawMesh(d.front);
 	d.drawMesh(d.back);
+	// Cut-outs of the scene, far to near, over the mesh and under the game's sprites
+	glDisable(GL_DEPTH_TEST);
+	for (uint i = 0; i < d.elements.size(); i++)
+		d.drawElement(d.elements[i]);
 	glPopMatrix();
 
 	// Sprites are already masked by the game, so they keep its painting order
@@ -485,7 +670,11 @@ void VrDiorama::draw(const Bsvr::Scene &scene, int width, int height, const floa
 	for (uint i = 0; i <= scene.sprites.size(); i++) {
 		const bool isFront = i == scene.sprites.size() || scene.sprites[i].layer == Bsvr::kLayerFront;
 		if (isFront && !foregroundDrawn) {
-			if (scene.foreground.width)
+			if (d.hasScene) {
+				d.clipToWindow(false); // the wall leaves the window on both sides
+				d.drawSceneForeground();
+				d.clipToWindow(true);
+			} else if (scene.foreground.width)
 				d.drawScreenRect(d.foreground, 0, kMenuDepth,
 				                 scene.foregroundWidth > 0 ? scene.foregroundWidth : scene.foreground.width,
 				                 scene.foregroundHeight > 0 ? scene.foregroundHeight : scene.foreground.height,
