@@ -91,9 +91,42 @@ struct Layer {
 	}
 };
 
+/** Coarse copy of an image's alpha, to aim through its transparent parts. */
+struct AlphaMask {
+	Common::Array<byte> opaque;
+	int width = 0, height = 0;
+
+	void build(const byte *rgba, int w, int h) {
+		const int step = MAX(1, MAX(w, h) / 256);
+		width = (w + step - 1) / step;
+		height = (h + step - 1) / step;
+		opaque.resize(width * height);
+		for (int j = 0; j < height; j++) {
+			for (int i = 0; i < width; i++)
+				opaque[j * width + i] = rgba[((j * step) * w + i * step) * 4 + 3] > 127;
+		}
+	}
+
+	/** u, v: 0..1 across and down. */
+	bool at(float u, float v) const {
+		if (opaque.empty())
+			return true;
+		return opaque[CLIP<int>((int)(v * height), 0, height - 1) * width + CLIP<int>((int)(u * width), 0, width - 1)] != 0;
+	}
+};
+
+/** Whether a game image is opaque at u, v (0..1 across and down). */
+bool opaqueAt(const Bsvr::Image &image, float u, float v) {
+	if (image.width <= 0 || image.height <= 0 || image.rgba.size() < (uint)(image.width * image.height * 4))
+		return false;
+	const int i = CLIP<int>((int)(u * image.width), 0, image.width - 1), j = CLIP<int>((int)(v * image.height), 0, image.height - 1);
+	return image.rgba[(j * image.width + i) * 4 + 3] > 127;
+}
+
 /** A cut-out of a scene: columns of equal width, each with its own depth, drawn from far to near. */
 struct Element {
 	GLuint texture = 0;
+	AlphaMask mask;
 	int strips = 1;
 	float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 	Common::Array<float> depths;
@@ -243,7 +276,7 @@ struct VrDiorama::Impl {
 	}
 
 	/** Reads a texture block of a .bses and uploads it into `texture`. */
-	bool readTexture(Common::File &file, GLuint &texture) {
+	bool readTexture(Common::File &file, GLuint &texture, AlphaMask *mask = nullptr) {
 		const int32 width = file.readSint32LE(), height = file.readSint32LE();
 		const uint32 packedSize = file.readUint32LE();
 		if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || packedSize == 0 ||
@@ -257,6 +290,8 @@ struct VrDiorama::Impl {
 		        length != (unsigned long)width * height * 4)
 			return false;
 		upload(texture, pixels.data(), width, height);
+		if (mask)
+			mask->build(pixels.data(), width, height);
 		return true;
 	}
 
@@ -302,7 +337,7 @@ struct VrDiorama::Impl {
 			e.depths.resize(e.strips + 1);
 			for (int k = 0; k <= e.strips; k++)
 				e.depths[k] = file.readFloatLE();
-			if (file.eos() || !readTexture(file, e.texture))
+			if (file.eos() || !readTexture(file, e.texture, &e.mask))
 				return false;
 		}
 		if (hasForeground) {
@@ -365,8 +400,7 @@ struct VrDiorama::Impl {
 		centred.scrollX = (roomWidth - kWindowWidth) / 2;
 		centred.scrollY = (roomHeight - kWindowDepth) / 2;
 		const Vec3 built = scrollOffset(centred);
-		const float nearScale = distanceFor(1, stage.screen, stage.relief) / stage.screen;
-		const float shift = -fgParallax * (stage.scrollX - centred.scrollX) * kPixel * nearScale;
+		const float shift = foregroundShift(stage, fgParallax);
 		glPushMatrix();
 		glTranslatef(offset.x - built.x + shift, offset.y - built.y, 0);
 		glBindTexture(GL_TEXTURE_2D, sceneForeground);
@@ -691,15 +725,24 @@ void VrDiorama::draw(const Bsvr::Scene &scene, int width, int height, const floa
 	if (scene.menuBottom.width)
 		d.drawScreenRect(d.menuBottom, 0, kScreenDepth - kMenuDepth, kWindowWidth, kMenuDepth, d.stage.screen);
 
-	// Pointer, always on top: the game's cursor placed where the ray lands
+	// Pointer, always on top: the game's cursor placed where the eye sees what it
+	// points at (the ray's end; without a ray, the relief under the game's mouse).
+	// A scrolled room has slid away from the screen position of its pixels.
 	if (pointer) {
 		const float z = distanceFor(1, d.stage.screen, d.stage.relief) * 0.98f;
+		float cx = pointer[0], cy = pointer[1];
+		if (ray) {
+			projectToScreen(d.stage, ray[1], cx, cy);
+		} else if (cy >= kMenuDepth && cy < kScreenDepth - kMenuDepth) {
+			const float px = cx + d.stage.scrollX, py = cy - kMenuDepth + d.stage.scrollY;
+			projectToScreen(d.stage, roomPoint(d.stage, px, py, d.front.depthAt(px, py)), cx, cy);
+		}
 		if (scene.cursor.width) {
-			d.drawScreenRect(d.cursor, pointer[0] - scene.cursorHotX, pointer[1] - scene.cursorHotY,
+			d.drawScreenRect(d.cursor, cx - scene.cursorHotX, cy - scene.cursorHotY,
 			                 scene.cursor.width, scene.cursor.height, z);
 		} else {
 			glDisable(GL_TEXTURE_2D);
-			d.drawScreenRect(0, pointer[0] - 2, pointer[1] - 2, 4, 4, z);
+			d.drawScreenRect(0, cx - 2, cy - 2, 4, 4, z);
 			glEnable(GL_TEXTURE_2D);
 		}
 	}
@@ -723,7 +766,8 @@ bool VrDiorama::pick(const Bsvr::Scene &scene, const Vec3 &origin, const Vec3 &d
 		return false;
 	hit = screenPoint(d.stage, wx, wy, d.stage.screen);
 
-	// Inside the room window, follow the relief
+	// Inside the room window, what is drawn on top where the ray goes: a sprite
+	// standing in the room, else a cut-out of the scene, else the relief
 	if (wy >= kMenuDepth && wy < kScreenDepth - kMenuDepth && wx >= 0 && wx < kWindowWidth) {
 		const Vec3 offset = scrollOffset(d.stage);
 		Stage centred = d.stage;
@@ -731,17 +775,57 @@ bool VrDiorama::pick(const Bsvr::Scene &scene, const Vec3 &origin, const Vec3 &d
 		centred.scrollY = (d.roomHeight - kWindowDepth) / 2;
 		const Vec3 built = scrollOffset(centred);
 		const Vec3 shift = {offset.x - built.x, offset.y - built.y, 0};
-		const Vec3 local = origin - shift;
+		const Vec3 local = origin - shift; // the cut-outs and the relief are built centred
+		float u = 0, v = 0, px = 0, py = 0, t = -1;
+
+		for (int i = (int)scene.sprites.size() - 1; i >= 0 && t < 0; i--) {
+			const Bsvr::Sprite &sprite = scene.sprites[i];
+			if (sprite.layer != Bsvr::kLayerStand)
+				continue;
+			const float w = sprite.width > 0 ? sprite.width : sprite.image.width,
+			            h = sprite.height > 0 ? sprite.height : sprite.image.height;
+			const float depth = d.front.depthAt(sprite.x + w / 2, sprite.y + h - 1);
+			t = hitBand(origin, dir, roomPoint(d.stage, sprite.x, sprite.y, depth), roomPoint(d.stage, sprite.x, sprite.y + h, depth),
+			            roomPoint(d.stage, sprite.x + w, sprite.y, depth), roomPoint(d.stage, sprite.x + w, sprite.y + h, depth), u, v);
+			if (t > 0 && opaqueAt(sprite.image, u, v)) {
+				px = sprite.x + u * w;
+				py = sprite.y + v * h;
+			} else {
+				t = -1;
+			}
+		}
+		for (int k = (int)d.elements.size() - 1; k >= 0 && t < 0; k--) {
+			const Element &e = d.elements[k];
+			for (int i = 0; i < e.strips && t < 0; i++) {
+				const Vertex &a = e.vertices[i], &b = e.vertices[e.strips + 1 + i];
+				const Vertex &c = e.vertices[i + 1], &f = e.vertices[e.strips + 2 + i];
+				const Vec3 top1 = {a.x, a.y, a.z}, bottom1 = {b.x, b.y, b.z}, top2 = {c.x, c.y, c.z}, bottom2 = {f.x, f.y, f.z};
+				t = hitBand(local, dir, top1, bottom1, top2, bottom2, u, v);
+				u = (i + u) / e.strips;
+				if (t > 0 && e.mask.at(u, v)) {
+					px = e.x0 + (e.x1 - e.x0) * u;
+					py = e.y0 + (e.y1 - e.y0) * v;
+				} else {
+					t = -1;
+				}
+			}
+		}
+		if (t > 0) {
+			hit = origin + dir * t;
+			wx = px - d.stage.scrollX;
+			wy = py - d.stage.scrollY + kMenuDepth;
+		}
+
 		float best = -1;
 		const Layer &layer = d.front;
-		for (uint i = 0; i + 2 < layer.index.size(); i += 3) {
+		for (uint i = 0; t < 0 && i + 2 < layer.index.size(); i += 3) {
 			const Vertex &a = layer.vertices[layer.index[i]];
 			const Vertex &b = layer.vertices[layer.index[i + 1]];
 			const Vertex &c = layer.vertices[layer.index[i + 2]];
 			const Vec3 pa = {a.x, a.y, a.z}, pb = {b.x, b.y, b.z}, pc = {c.x, c.y, c.z};
-			const float t = intersect(local, dir, pa, pb, pc);
-			if (t > 0 && (best < 0 || t < best))
-				best = t;
+			const float along = intersect(local, dir, pa, pb, pc);
+			if (along > 0 && (best < 0 || along < best))
+				best = along;
 		}
 		if (best > 0) {
 			hit = origin + dir * best;

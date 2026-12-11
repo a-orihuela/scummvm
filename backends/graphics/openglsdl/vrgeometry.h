@@ -98,6 +98,29 @@ inline void toScreen(const Stage &s, const Vec3 &point, float &wx, float &wy) {
 	wy = py - s.scrollY + kMenuDepth;
 }
 
+/**
+ * Inverse of screenPoint(): where the nominal eye sees a point of the world, as
+ * a 640x480 screen position. A scrolled room slides as a whole, so its pixels no
+ * longer sit on the eye's ray to their screen position: this is where they show.
+ */
+inline void projectToScreen(const Stage &s, const Vec3 &point, float &wx, float &wy) {
+	const float k = s.screen / -point.z;
+	wx = point.x * k / kPixel + kWindowWidth * 0.5f;
+	wy = kScreenDepth * 0.5f - point.y * k / kPixel;
+}
+
+/**
+ * Extra slide along X of a foreground built centred at the nearest depth, so that
+ * it scrolls (1 + parallax) times as fast as the screen, like the game's layer.
+ * The whole room already slides with the scroll, and at that depth the slide
+ * looks 1 / nearScale times larger: only the rest is added.
+ */
+inline float foregroundShift(const Stage &s, float parallax) {
+	const int centred = (s.roomWidth - kWindowWidth) / 2;
+	const float nearScale = distanceFor(1, s.screen, s.relief) / s.screen;
+	return -(s.scrollX - centred) * kPixel * ((1 + parallax) * nearScale - 1);
+}
+
 /** Distance along the ray to the triangle, or a negative value if it misses. */
 inline float intersect(const Vec3 &origin, const Vec3 &dir, const Vec3 &a, const Vec3 &b, const Vec3 &c) {
 	const Vec3 e1 = b - a, e2 = c - a, p = cross(dir, e2);
@@ -113,6 +136,30 @@ inline float intersect(const Vec3 &origin, const Vec3 &dir, const Vec3 &a, const
 	if (v < 0 || u + v > 1)
 		return -1;
 	return dot(e2, q) / det;
+}
+
+inline float clamp01(float v) {
+	return v < 0 ? 0 : (v > 1 ? 1 : v);
+}
+
+/**
+ * Distance along the ray to the upright band between a left edge (top1, bottom1)
+ * and a right one (top2, bottom2), or a negative value if it misses.
+ * u (0..1, left to right) and v (0..1, top to bottom) give where it lands.
+ */
+inline float hitBand(const Vec3 &origin, const Vec3 &dir, const Vec3 &top1, const Vec3 &bottom1,
+                     const Vec3 &top2, const Vec3 &bottom2, float &u, float &v) {
+	float t = intersect(origin, dir, top1, top2, bottom1);
+	if (t <= 0)
+		t = intersect(origin, dir, top2, bottom2, bottom1);
+	if (t <= 0)
+		return -1;
+	const Vec3 p = origin + dir * t;
+	const float ex = top2.x - top1.x, ez = top2.z - top1.z, length = ex * ex + ez * ez;
+	u = length > 0 ? clamp01(((p.x - top1.x) * ex + (p.z - top1.z) * ez) / length) : 0;
+	const float top = top1.y + (top2.y - top1.y) * u, bottom = bottom1.y + (bottom2.y - bottom1.y) * u;
+	v = top != bottom ? clamp01((top - p.y) / (top - bottom)) : 0;
+	return t;
 }
 
 /**
